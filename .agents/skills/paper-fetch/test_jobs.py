@@ -95,7 +95,8 @@ class TestJobs(unittest.TestCase):
         events = [json.loads(row) for row in stderr.getvalue().splitlines()]
         self.assertEqual([r["ok"] for r in events], [True, False])
         self.assertEqual(result["successes"], 1)
-        self.assertEqual(Path(result["results"][0]["path"]).parent, self.root)
+        # TEMP may use the Windows 8.3 alias while --output-dir resolves the long path.
+        self.assertTrue(Path(result["results"][0]["path"]).parent.samefile(self.root))
         self.assertFalse(Path(self.cfg["output"]).exists())
         for secret in ("secret=abc", "fake-token", "fake-key", "test@example.org"):
             self.assertNotIn(secret, json.dumps(result) + stderr.getvalue())
