@@ -24,13 +24,15 @@ description: >-
 4. 解析 stdout JSON，退出码 1 也可能部分成功。看 `results[].ok/format/path/cached/attempts`，区分 PDF、XML 与未取得。`not_attempted` 是本次未处理数；`stopped: http_429` 必须暂停。401/403/404、超时或无开放匹配都不等于论文不存在。
 5. Elsevier 有时只返回第一页。`single_page_pdf` 或 `unverified_pdf` 不表示 PDF 全文成功。仅要原件时不得用转排版替代。
 
+下方 `$QUERY` 和 `$ID` 表示用户给出的检索词和已核对的论文编号，实际调用时作为独立参数传入；没有编号时先检索，不要照抄占位符。
+
 ```bash
 python -B -X utf8 .agents/skills/paper-fetch/paper.py status
-python -B -X utf8 .agents/skills/paper-fetch/paper.py search "black tea aroma" --limit 5
-python -B -X utf8 .agents/skills/paper-fetch/paper.py search "black tea aroma" --db europepmc
-python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.fochx.2023.101007 10.1016/j.fochx.2025.103314 --source oa --format pdf
-python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1002/smll.75362 --source wiley
-python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodchem.2024.139772 --source elsevier
+python -B -X utf8 .agents/skills/paper-fetch/paper.py search "$QUERY" --limit 5
+python -B -X utf8 .agents/skills/paper-fetch/paper.py search "$QUERY" --db europepmc
+python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source oa --format pdf
+python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source wiley
+python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source elsevier
 ```
 
 来源参数：`auto | oa | pmc | arxiv | plos | unpaywall | openalex | elsevier | wiley`。格式：`auto | pdf | xml`。默认目录为工作区下的「文献下载」，以 `status` 实际输出为准。
@@ -47,7 +49,7 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodche
 
 ```bash
 python -B -X utf8 .agents/skills/paper-fetch/paper.py convert "文献下载/文章.xml" --output-dir "随文阅读版"
-python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodchem.2024.139772 --source elsevier --reading-pdf
+python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source elsevier --reading-pdf
 ```
 
 ## 清单与续传

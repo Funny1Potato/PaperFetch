@@ -1,19 +1,19 @@
-# PaperFetch · 文献下载助手
+# PaperFetch · 详细使用说明
 
-PaperFetch 是 Windows 上的独立命令行工具和项目 Skill。需 Python 3.10+，设置窗口还需要 Tcl/Tk。基础下载仅用标准库，PDF 转排使用额外依赖。使用前请完整解压，保留隐藏目录 `.agents`。无需安装 DSH。
+[返回首页](README.md) · [English guide](GUIDE.en.md)
 
 ## 第一次使用
 
-1. 在工作区根目录双击 **文献下载设置.cmd**。在「密钥与目录」中，只填写需要的项，选好目录后点 **保存设置**。不用将任何凭据发给 Agent。
-2. 切到 **单篇试下载**，点 **填入开放示例 → 开始下载**。成功后点 **打开下载目录**。默认保存到工作区下的 `文献下载`。
-3. 验证校园网时，不要选「自动选择」：请指定 **Wiley** 或 **Elsevier**，输入一篇已知可读的该出版商 DOI，再点 **开始下载**。试下载会重新请求并在校验通过后更新同名文件，可能计入额度。
-4. 回到同一工作区，直接告诉 Agent 要找哪篇、下载哪批，或明确只取开放版。示例：
+1. 在 Windows 上安装 Python 3.10 或更高版本，保留默认的 Tcl/Tk 组件。解压整个压缩包，包括 `.agents` 目录。
+2. 双击 **文献下载设置.cmd**，选择 **单篇试下载**，粘贴自己的 DOI、PMCID、arXiv 编号或支持的链接。点 **开始下载**，完成后可打开文件或下载目录。
+3. 默认保存到 `文献下载`。如需改位置，在 **密钥与目录** 里选择目录并保存。同一 Windows 账户的副本共用设置。
+4. 如要测试学校订阅，指定对应出版商和一篇学校已订阅的论文。窗口下载会重新请求原文，校验成功后更新同名缓存，可能消耗额度。
 
-> 用 paper-fetch 从 Wiley 下载 10.1002/smll.75362，告诉我结果和保存位置。
+不要把密钥发给 AI 助手。使用窗口以外的批量、检索或转排命令时，可在解压目录打开 PowerShell，先设置：
 
-> 通过 Elsevier 下载 10.1016/j.foodchem.2024.139772，如果只有 XML 也可以。
-
-> 搜索金牡丹红茶香气论文，先列出期刊版 DOI，等我选定后只下载开放 PDF。
+```powershell
+$pf = ".agents/skills/paper-fetch/paper.py"
+```
 
 ## 如何填写
 
@@ -43,9 +43,10 @@ PaperFetch 是 Windows 上的独立命令行工具和项目 Skill。需 Python 3
 
 ```powershell
 # 本地已下载的 XML（可一次给 1–20 个文件）
-python -B -X utf8 .agents/skills/paper-fetch/paper.py convert "文献下载/文章.xml" --output-dir "随文阅读版"
+py -3 -B -X utf8 $pf convert "文献下载/文章.xml" --output-dir "随文阅读版"
 # 拿到原 PDF 则保留；只有 Elsevier XML 时自动转排
-python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodchem.2024.139772 --source elsevier --reading-pdf
+$id = Read-Host "粘贴你的 Elsevier 论文 DOI"
+py -3 -B -X utf8 $pf download $id --source elsevier --reading-pdf
 ```
 
 默认在 XML 旁创建 `文章 [阅读版].pdf` 和配套 `.pdf.paperfetch.json` 校验文件。手动转换不覆盖已有文件；换目录或明确确认后用 `convert --overwrite` 重排。联动下载会校验 XML 与 PDF 的 SHA-256、生成器版本及 PDF 内嵌信息，匹配才复用。旧版缺少校验文件、校验失败或同名冲突时保留原件并返回 `output_exists`，可查看 `existing_path`。这些检查用于识别配对错误，不是数字签名。
@@ -54,11 +55,33 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodche
 - `unplaced_float` 表示图表缺少可靠位置，`missing_image`、`missing_object`、`image_mismatch` 表示未取得或无法校验图件。遇到这些情况不会输出缺图版，也不会覆盖已有 PDF。每篇限 100 张不同图件，单张 32 MiB，合计 256 MiB。
 - 回执中 `edition: reading` 表示随文阅读版，`counts` 报告页数、正文图、表格、图文摘要和实际图件数等。联动转换时 `download.path` 为原 XML，转换成功后 `path` 才是阅读版。只要原始 PDF 请用 `--format pdf`，不要加 `--reading-pdf`。
 
-## 队列与导出
+## 批量下载和续传
 
-参见[批量下载和续传](README.md#批量下载和续传)。进度文件只记录队列标识和各行尝试次数，不保存密钥、全文或其他路径。改动清单、来源、格式或命名选项会使用不同进度文件。`index` 从 1 开始，指数据行序号，不含表头、注释和空白行。`invalid_checkpoint` 时请保留并移走异常进度文件，或改用新目录。`checkpoint_io` 时检查目录是否可写。若命名副本导出失败，`download` 中可能仍有已保存的结果。
+每次可直接传 1–20 个编号。更长的清单用 UTF-8 TXT（每行一个编号，忽略空行和 `#` 开头的注释），或 UTF-8 CSV（`id`、`doi`、`pmcid`、`arxiv` 四个列名中选一个）。把下面内容保存为 `papers.csv`，将两行示例替换成你的 DOI 和对应书目信息：
 
-对接文献管理工具时参见[与 Zotero 配合](README.md#与-zotero-配合可选)，按使用许可管理原件和副本。
+```csv
+id,year,author,journal,title
+替换为第一篇的DOI,2024,第一作者,期刊名,示例题名一
+替换为第二篇的DOI,2025,第一作者,期刊名,示例题名二
+```
+
+```powershell
+py -3 -B -X utf8 $pf download --input-file papers.csv --source oa --format pdf --output-dir papers --name-style citation --progress --resume
+```
+
+- `--output-dir` 只对本次生效。`--name-style citation` 按 CSV 的年份、第一作者、期刊、题名和短哈希另存到 `named` 子目录。原缓存保留；用 `named_path` 打开命名副本。没有书目信息的行仍用编号，不额外联网查询。
+- `--resume` 适用于最多 1 MiB、500 条的文件清单。每次最多尝试 20 条新任务或失败项，先处理未尝试项。保留输出目录中的 `queue-*.paperfetch.json`，以相同命令继续，程序会复查已保存文件。按篇续传，不续传文件的部分字节。不能与 `--refresh` 同用。
+- `--progress` 将逐条进度写到标准错误，标准输出仍是一份 JSON。`stopped: batch_limit` 表示还有任务；`http_429` 表示被限流，应等待服务允许后再继续，不能循环重试。不要并行运行同一队列。
+
+进度文件只记录队列标识和各行尝试次数，不保存密钥、全文或其他路径。改动清单、来源、格式或命名选项会使用不同进度文件。`index` 从 1 开始，指数据行序号，不含表头、注释和空白行。`invalid_checkpoint` 时请保留并移走异常进度文件，或改用新目录。`checkpoint_io` 时检查目录是否可写。若命名副本导出失败，`download` 中可能仍有已保存的结果。
+
+## 与 Zotero 配合（可选）
+
+PaperFetch 本身不读写文献库。先核对 DOI 和版本，再将下载的 PDF 拖到 Zotero 的对应条目上。若 Agent 另有可写附件的 Zotero 工具，可按以下方式提出要求：
+
+> 只核对我指定的 Zotero 分类。按 DOI 匹配本批成功的 PDF，跳过已有全文的条目；单列重复或不确定项。先给我看文件与条目的对应关系，确认后再挂接。把重排文件标为「XML 转排阅读版」。
+
+上传和同步前请确认论文许可与机构规则允许。密钥和校验文件不属于论文附件。
 
 ## 运行与隐私
 
@@ -69,7 +92,7 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodche
 
 ## 迁移与自检
 
-将压缩包完整解压到目标项目根目录，保留 `.agents/skills/paper-fetch` 和启动器的相对位置。如果目标工作区有同名文件，先备份。支持项目 Skill 的 Agent 可直接发现；未发现时在该目录开启新会话。其他 Agent 可按 `SKILL.md` 使用 Python 命令行。本机使用 DSH 0.4.0-rc.1 的 [项目技能加载规则](https://github.com/deepseek-ai/deepseek-harness) 并已验证可加载。
+将压缩包完整解压到目标项目根目录，保留 `.agents/skills/paper-fetch` 和启动器的相对位置。如果目标工作区有同名文件，先备份。支持项目 Skill 的 Agent 可直接发现；未发现时在该目录开启新会话。其他 Agent 可按 `SKILL.md` 使用 Python 命令行。
 
 从工作区目录运行，启动器打不开时可直接用第一条命令：
 
@@ -77,9 +100,17 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodche
 py -3 -B .agents/skills/paper-fetch/settings.py
 py -3 -B .agents/skills/paper-fetch/paper.py doctor
 py -3 -B .agents/skills/paper-fetch/paper.py status
-py -3 -B .agents/skills/paper-fetch/paper.py search "black tea aroma" --limit 5
-py -3 -B .agents/skills/paper-fetch/paper.py download 10.1016/j.fochx.2023.101007 --source oa --format pdf
+$query = Read-Host "输入论文题名或关键词"
+py -3 -B -X utf8 $pf search $query --limit 5
+$id = Read-Host "粘贴论文 DOI 或编号"
+py -3 -B -X utf8 $pf download $id --source oa --format pdf
 py -3 -B -m unittest discover -s .agents/skills/paper-fetch
 ```
 
 命令行输出 JSON。`results[].path` 是文件位置，`attempts` 是本次失败或跳过的来源，`cached` 表示是否复用了本地文件，`not_attempted` 是未尝试数量。`--refresh` 表示重新下载并替换对应副本。批次部分成功会返回退出码 1，请逐项查看。
+
+## 命令行与 Agent
+
+默认自动选择适合的来源。可以单独指定 `--source oa` 仅查开放版本，或用 `--source elsevier`、`--source wiley` 测试指定授权。普通下载会复用缓存。`--reading-pdf` 不能和 `--format pdf` 或 `--format xml` 同用。
+
+[Agent 调用说明](.agents/skills/paper-fetch/SKILL.md) · [MIT 许可](LICENSE)
