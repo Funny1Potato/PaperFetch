@@ -7,6 +7,7 @@ from urllib.parse import urljoin, urlsplit
 
 import vault
 
+VERSION = "0.1.0"
 MAX_FILE = 96 * 1024 * 1024
 API_HOSTS = {"api.elsevier.com", "api.wiley.com", "api.unpaywall.org", "api.openalex.org",
              "content.openalex.org", "www.ebi.ac.uk", "pmc-oa-opendata.s3.amazonaws.com", "api.crossref.org"}
@@ -108,7 +109,7 @@ def get(url, *, headers=None, accept="*/*", limit=MAX_FILE):
             host, path = _target(url)
             if hop and host != origin and not _in(host, targets):
                 raise Failure("blocked_redirect", "跳转超出来源许可列表，已停止。")
-            request_headers = {"User-Agent": "PaperFetch/1.0 (research full-text client)",
+            request_headers = {"User-Agent": f"PaperFetch/{VERSION} (research full-text client)",
                                "Accept": accept, "Accept-Encoding": "identity"}
             if not hop and headers:
                 request_headers.update(headers)

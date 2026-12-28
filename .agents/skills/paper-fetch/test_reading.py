@@ -147,7 +147,7 @@ class TestReadingCli(unittest.TestCase):
             self.assertEqual(result["successes"], 2)
             self.assertEqual(result["results"][0]["path"], "original.pdf")
             self.assertEqual(result["results"][1]["download"], xml)
-            conv.assert_called_once_with("file.xml", {})
+            conv.assert_called_once_with("file.xml", {}, reuse=True)
 
     def test_stop_after_image_rate_limit(self):
         args = argparse.Namespace(command="convert", ids=["1.xml", "2.xml"], offline=False,

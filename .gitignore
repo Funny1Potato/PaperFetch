@@ -24,6 +24,8 @@ dist/
 *.xml
 *.nxml
 *.part
+*.paperfetch.json
+named/
 *.zip
 *.tgz
 *.docx
@@ -33,6 +35,9 @@ dist/
 *.bib
 *.ris
 *.jsonl
+*.json
+*.txt
+!requirements-reading.txt
 *.log
 *.sqlite*
 *导入计划*.json

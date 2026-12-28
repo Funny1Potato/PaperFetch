@@ -8,62 +8,18 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
+import jobs
 import net
 import vault
-from net import Failure
+from discovery import EPMC, normalize, search
+from net import VERSION, Failure
 
-EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 PMC = "https://pmc-oa-opendata.s3.amazonaws.com/"
-ARXIV = re.compile(r"(?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]+/[0-9]{7})(?:v[1-9][0-9]*)?", re.I)
 SOURCES = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex")
 FORMATS = ("auto", "pdf", "xml")
 RIGHTS = "机构授权内容仅限许可用途。不得默认传给外部模型或转发；按协议管理保存期限。"
-
-
-def normalize(raw):
-    text = raw.strip()
-    if text.lower().startswith(("https://", "http://")):
-        try:
-            url = urlsplit(text)
-            if url.hostname not in ("doi.org", "dx.doi.org", "www.doi.org"):
-                raise Failure("invalid_id", "请传入 DOI、doi.org 链接、PMCID 或 arXiv 编号。")
-            text = unquote(url.path.lstrip("/"))
-        except ValueError:
-            raise Failure("invalid_id", "DOI 链接格式无效。") from None
-    text = re.sub(r"^doi:\s*", "", text, flags=re.I)
-    if re.fullmatch(r"PMC[1-9][0-9]{0,11}", text, re.I):
-        return text.upper()
-    ax = re.sub(r"^(?:arxiv:|10\.48550/arxiv[.])", "", text, flags=re.I)
-    if ARXIV.fullmatch(ax):
-        return "arXiv:" + ax
-    if (len(text) <= 300 and re.fullmatch(r"10\.\d{4,9}/[^\s\x00-\x1f\x7f\x22\\]+", text)
-            and not {"", ".", ".."}.intersection(text.split("/"))):
-        return text
-    raise Failure("invalid_id", "请输入完整 DOI、doi.org 链接、PMCID 或 arXiv 编号。")
-
-
-def search(query, limit=5, db="crossref"):
-    if not query.strip() or len(query) > 400 or not 1 <= limit <= 20:
-        raise Failure("invalid_query", "请提供 1–400 字的查询和 1–20 条结果上限。")
-    hits = []
-    if db == "europepmc":
-        obj = net.metadata(EPMC + "search?" + urlencode({"query": query, "pageSize": limit, "format": "json"}))
-        for item in obj["resultList"]["result"][:limit]:
-            hits.append({"title": item.get("title", "")[:500], "year": item.get("pubYear"),
-                         "journal": item.get("journalTitle"), "doi": item.get("doi"),
-                         "pmcid": item.get("pmcid"), "open": item.get("isOpenAccess")})
-    else:
-        url = "https://api.crossref.org/works?" + urlencode({"query.bibliographic": query, "rows": limit,
-               "select": "DOI,title,container-title,published,publisher,type"})
-        for item in net.metadata(url)["message"]["items"][:limit]:
-            hits.append({"title": (item.get("title") or [""])[0][:500],
-                         "type": item.get("type"),
-                         "year": item.get("published", {}).get("date-parts", [[None]])[0][0],
-                         "journal": (item.get("container-title") or [None])[0],
-                         "doi": item.get("DOI"), "publisher": item.get("publisher")})
-    return {"ok": True, "source": db, "results": hits}
 
 
 def _xml(data):
@@ -223,8 +179,9 @@ def _openalex(identifier, key):
 
 
 class Fetch:
-    def __init__(self, identifier, settings, source="auto", fmt="auto", refresh=False):
+    def __init__(self, identifier, settings, source="auto", fmt="auto", refresh=False, *, reading_pdf=False):
         self.id = normalize(identifier)
+        self.reading_pdf = reading_pdf
         self.cfg = settings
         self.dest = Path(settings["output"])
         self.sources = routes(self.id, source)
@@ -283,6 +240,8 @@ class Fetch:
                     check_file(data, "pdf")
                     return data, license_code
                 except Failure as err:
+                    if err.code == "http_429":
+                        raise
                     last = err
             raise last
         if src == "openalex":
@@ -300,7 +259,11 @@ class Fetch:
         raise Failure("unknown_source", "未知文献源。")
 
     def _available(self, fmt):
-        return [s for s in self.sources if fmt == "pdf" or s in ("pmc", "elsevier")]
+        if fmt == "pdf":
+            return self.sources
+        # JATS is a valid download, but not a usable input for our reading edition.
+        allowed = ("elsevier",) if self.reading_pdf else ("pmc", "elsevier")
+        return [s for s in self.sources if s in allowed]
 
     def _cached(self):
         for fmt in self.formats:
@@ -327,9 +290,10 @@ class Fetch:
                     check_file(data, fmt, self.id, src)
                 except Failure as err:
                     self.attempts.append({"source": src, "format": fmt, "code": err.code, "message": err.hint})
-                    if err.code == "retracted":
-                        return {"ok": False, "id": self.id, "code": "retracted", "attempts": self.attempts}
-                    if (src == "pmc" and self.pmc is None) or err.code in ("http_429", "not_configured", "busy", "tls"):
+                    if err.code in ("retracted", "http_429"):
+                        return {"ok": False, "id": self.id, "code": err.code, "message": err.hint,
+                                "attempts": self.attempts}
+                    if (src == "pmc" and self.pmc is None) or err.code in ("not_configured", "busy", "tls"):
                         self.excluded.add(src)
                     continue
                 except (ValueError, AttributeError, TypeError, KeyError, IndexError):
@@ -349,14 +313,16 @@ class Fetch:
                     if temp:
                         temp.unlink(missing_ok=True)
                 return self._receipt(src, fmt, path, data, False, license_code)
-        return {"ok": False, "id": self.id, "code": "unavailable" if self.attempts else "unsupported_format",
-                "attempts": self.attempts}
+        if not self.attempts:
+            return {"ok": False, "id": self.id, "code": "unsupported_format", "attempts": [],
+                    "message": "所选来源不支持该格式。XML 仅支持 PMC 和 Elsevier。"}
+        return {"ok": False, "id": self.id, "code": "unavailable", "attempts": self.attempts}
 
 
-def safe_call(fn, *args):
+def safe_call(fn, *args, **kwargs):
     # Neither network exception text, full URLs nor response bodies belong in Agent logs.
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except Failure as err:
         return {"ok": False, "code": err.code, "message": err.hint}
     except vault.SettingsError as err:
@@ -367,69 +333,86 @@ def safe_call(fn, *args):
         return {"ok": False, "code": "unexpected", "message": "响应结构或运行环境异常，未确认成功。"}
 
 
-def reading_copy(path, cfg, output_dir=None, offline=False, overwrite=False):
+def reading_copy(path, cfg, output_dir=None, offline=False, overwrite=False, *, reuse=False):
     try:
         from reading import convert
     except ImportError:
         raise Failure("missing_dependencies", "转换需 lxml、Pillow 和 pypdf。请用 DSH 内置 Python 或配置阅读版依赖。") from None
-    return {**convert(path, cfg, output_dir, offline, overwrite), "rights": RIGHTS}
-
-
-def limited(result):
-    return (result.get("code") == "http_429"
-            or any(x.get("code") == "http_429" for x in result.get("attempts", [])))
+    return {**convert(path, cfg, output_dir, offline, overwrite, reuse=reuse), "rights": RIGHTS}
 
 
 def cli(opts):
     if opts.command == "search":
         return search(opts.query, opts.limit, opts.db)
+    if opts.command == "doctor":
+        import doctor
+        return {"version": VERSION, **doctor.run()}
     cfg = {} if opts.command == "convert" and opts.offline else vault.load()
     if opts.command == "status":
         return {"ok": True, **vault.status(cfg)}
-    if len(opts.ids) > 20:
-        raise Failure("batch_limit", "每次最多 20 篇。")
+    reading_pdf = getattr(opts, "reading_pdf", False)
+    if reading_pdf and opts.format != "auto":
+        raise Failure("invalid_options", "--reading-pdf 只与 --format auto 搭配；只要原 PDF 请去掉 --reading-pdf。")
+    if opts.command == "download" and getattr(opts, "output_dir", None):
+        dest = Path(opts.output_dir).expanduser()
+        if dest.drive.startswith("\\"):
+            raise Failure("invalid_output", "请选择本机目录。")
+        dest = dest.resolve()
+        if dest.drive.startswith("\\") or (dest.exists() and not dest.is_dir()):
+            raise Failure("invalid_output", "请选择本机目录。")
+        cfg = dict(cfg, output=str(dest))
+    rows = jobs.inputs(opts)
 
-    def fetch_one(raw):
+    def fetch_one(raw, cache_only):
         if opts.command == "convert":
             return reading_copy(raw, cfg, opts.output_dir, opts.offline, opts.overwrite)
-        rec = Fetch(raw, cfg, opts.source, opts.format, opts.refresh).run()
-        if not (getattr(opts, "reading_pdf", False) and rec["ok"] and rec["format"] == "xml"):
+        job = Fetch(raw, cfg, opts.source, opts.format, opts.refresh, reading_pdf=reading_pdf)
+        rec = job._cached() if cache_only else job.run()
+        if not rec or not (reading_pdf and rec["ok"] and rec["format"] == "xml"):
             return rec
-        if limited(rec):
-            converted = {"ok": False, "code": "http_429", "message": "来源限流，保留 XML，暂不请求图片。"}
-        elif rec["source"] != "elsevier":
-            converted = {"ok": False, "code": "not_elsevier_article", "message": "此来源的 XML 不支持随文转换。"}
+        if rec["source"] != "elsevier":
+            raise Failure("not_elsevier_article", "该来源的 XML 不支持随文转换。")
+        xml = Path(rec["path"])
+        target = xml.with_name(xml.stem + " [阅读版].pdf")
+        if cache_only and not target.is_file():
+            return None
+        if cache_only:
+            converted = safe_call(reading_copy, rec["path"], {}, offline=True, reuse=True)
         else:
-            converted = safe_call(reading_copy, rec["path"], cfg)
+            converted = safe_call(reading_copy, rec["path"], cfg, reuse=True)
+        if converted.get("code") == "output_exists":
+            converted["existing_path"] = str(target if target.exists() else target.with_suffix(".pdf.paperfetch.json"))
         return {"id": rec["id"], "download": rec, "attempts": rec["attempts"], **converted}
 
-    results = []
-    for i, raw in enumerate(opts.ids):
-        result = safe_call(fetch_one, raw)
-        results.append({"index": i + 1, **result})
-        if limited(result):
-            break
-    return {"ok": len(results) == len(opts.ids) and all(r["ok"] for r in results),
-            "successes": sum(r["ok"] for r in results), "not_attempted": len(opts.ids) - len(results), "results": results}
+    return jobs.run(rows, opts, cfg, fetch_one, safe_call)
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="PaperFetch | 检索并下载开放或获授权的文献全文")
+    parser.add_argument("--version", action="version", version=f"PaperFetch {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("doctor", help="离线检查 Python、Tk、浏览器、转排依赖和配置状态")
     sub.add_parser("status", help="显示来源配置状态，不显示密钥")
     s = sub.add_parser("search", help="按标题或关键词检索")
     s.add_argument("query")
     s.add_argument("--db", choices=("crossref", "europepmc"), default="crossref")
     s.add_argument("--limit", type=int, default=5)
     d = sub.add_parser("download", help="逐篇下载到已设置的本地目录")
-    d.add_argument("ids", nargs="+")
+    d.add_argument("ids", nargs="*")
+    d.add_argument("--input-file", metavar="LIST", help="UTF-8 TXT 或 CSV 文件，不与位置参数混用")
+    d.add_argument("--output-dir", help="仅本次使用的本地目录，不改变已保存的设置")
+    d.add_argument("--name-style", choices=("id", "citation"), default="id",
+                   help="citation：另存 CSV 中年份、作者、期刊和标题组成的副本")
+    d.add_argument("--resume", action="store_true", help="保存清单进度；重复命令复用完成项，每次最多尝试 20 条")
+    d.add_argument("--progress", action="store_true", help="向 stderr 输出逐条 JSON 进度")
     d.add_argument("--source", choices=SOURCES, default="auto")
     d.add_argument("--format", choices=FORMATS, default="auto")
     d.add_argument("--refresh", action="store_true", help="跳过已有副本，校验通过后替换")
     d.add_argument("--reading-pdf", action="store_true", help="保留原 PDF；仅获得 Elsevier XML 时转为图文阅读版")
     c = sub.add_parser("convert", help="将本地 Elsevier XML 转为插图随文的 PDF 阅读版")
     c.add_argument("ids", metavar="XML", nargs="+")
+    c.add_argument("--progress", action="store_true", help="向 stderr 输出逐条 JSON 进度")
     c.add_argument("--output-dir", help="输出目录，默认与 XML 同目录")
     c.add_argument("--offline", action="store_true", help="只用同名 .images 目录中已有的原图，不请求 API")
     c.add_argument("--overwrite", action="store_true", help="校验成功后替换同名阅读版，不修改原文")

@@ -1,7 +1,9 @@
 """Local typesetting for PaperFetch. No article text in receipts or browser logs."""
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 from io import BytesIO
+import json
 import logging
 import os
 from pathlib import Path
@@ -16,21 +18,18 @@ from pypdf.generic import Fit
 
 import layout
 import net
+from doctor import browser
 from net import Failure
 
 MAX_IMAGE = 32 * 1024 * 1024
 MAX_IMAGES = 100
 OBJECT_API = "https://api.elsevier.com/content/object/doi/"
-
-
-def browser():
-    for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        if os.environ.get(var):
-            for relative in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
-                exe = Path(os.environ[var]) / relative
-                if exe.is_file():
-                    return exe
-    raise Failure("missing_browser", "本机未找到 Chrome 或 Edge，无法离线打印。")
+GENERATOR = "paperfetch-reading/1"  # Bump when changing output or validation semantics.
+MAX_RECEIPT = 4096
+COUNT_KEYS = {"pages", "images", "anchored", "by_reference", "figures", "tables", "graphical_abstracts",
+              "paragraphs", "rows", "math", "references", "supplements", "local_images",
+              "downloaded_images", "high_resolution", "standard_resolution"}
+EXISTS_HINT = "已存在同名阅读版或校验文件，请换目录或确认后使用 --overwrite。"
 
 
 def download_image(doi, key, quality, cfg):
@@ -109,7 +108,25 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def finish(doc, original):
+@contextmanager
+def quiet_pdf():
+    logger = logging.getLogger("pypdf")
+    previous = logger.level
+    try:
+        logger.setLevel(logging.CRITICAL + 1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+    finally:
+        logger.setLevel(previous)
+
+
+def _stamp(xml_sha256, counts):
+    # Bind the receipt to this PDF, so editing the JSON alone cannot re-label an old copy.
+    return sha(json.dumps([GENERATOR, xml_sha256, counts], sort_keys=True).encode("ascii"))
+
+
+def finish(doc, original, xml_sha256):
     reader = PdfReader(BytesIO(original.read_bytes()))
     writer = PdfWriter(clone_from=reader)
     targets = {str(k).lstrip("/"): v for k, v in reader.named_destinations.items()}
@@ -125,8 +142,10 @@ def finish(doc, original):
         mark = writer.add_outline_item(text, page, parent=parent if nested else None, fit=fit)
         if not nested:
             parent = mark
+    counts = dict(doc.counts, pages=len(reader.pages), images=len(doc.drawn))
     writer.add_metadata({"/Title": doc.title + " | XML reading copy", "/Keywords": doc.doi,
                          "/Subject": doc.journal + " · " + doc.doi + " · Not the publisher PDF.",
+                         "/PaperFetchReceipt": _stamp(xml_sha256, counts),
                          "/Creator": "PaperFetch | Elsevier XML reading edition"})
     buf = BytesIO()
     writer.write(buf)
@@ -157,15 +176,106 @@ def verify_pdf(doc, data, count):
     doc.counts.update(pages=count, images=sum(found.values()))
 
 
-def convert(source, cfg, output_dir=None, offline=False, overwrite=False):
+def _receipt(path, target, doi, digest, size, counts):
+    return {"ok": True, "id": doi, "format": "pdf", "edition": "reading", "source": "elsevier",
+            "xml_path": str(path), "path": str(target), "sha256": digest, "bytes": size, "counts": counts}
+
+
+def _cached(path, target, sidecar):
+    # Never follow paths or import article metadata from the sidecar. A mismatch is
+    # a conflict, not permission to reprint or replace either file.
+    try:
+        with sidecar.open("rb") as f:
+            raw = f.read(MAX_RECEIPT + 1)
+        if len(raw) > MAX_RECEIPT:
+            return None
+        state = json.loads(raw)
+        if (not isinstance(state, dict) or set(state) != {"generator", "xml_sha256", "pdf_sha256", "counts"}
+                or state["generator"] != GENERATOR or raw != json.dumps(state, sort_keys=True).encode("ascii")):
+            return None
+        counts = state["counts"]
+        if (not isinstance(counts, dict) or not {"pages", "images"} <= counts.keys() <= COUNT_KEYS
+                or any(type(n) is not int or not 0 <= n <= net.MAX_FILE for n in counts.values())
+                or not counts["pages"]):
+            return None
+        xml = path.read_bytes()
+        xml_sha256 = sha(xml)
+        if xml_sha256 != state["xml_sha256"]:
+            return None
+        doi = layout.parse(xml)[1]
+        del xml
+        digest = hashlib.sha256()
+        with target.open("rb") as f, quiet_pdf():
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+            size = f.tell()
+            if digest.hexdigest() != state["pdf_sha256"]:
+                return None
+            f.seek(0)
+            pdf = PdfReader(f, strict=True)
+            if (pdf.metadata.get("/PaperFetchReceipt") != _stamp(xml_sha256, counts)
+                    or pdf.metadata.get("/Keywords") != doi or len(pdf.pages) != counts["pages"]):
+                return None
+        return {**_receipt(path, target, doi, digest.hexdigest(), size, counts), "cached": True}
+    except Exception:
+        # A damaged or inaccessible JSON/XML/PDF must never bypass overwrite protection.
+        return None
+
+
+def _publish(stage, target, overwrite):
+    if overwrite:
+        os.replace(stage, target)
+    elif os.name == "nt":
+        os.rename(stage, target)  # Windows rename refuses to overwrite an existing destination.
+    else:
+        os.link(stage, target)  # Exclusive publication: never replace a concurrently created copy.
+
+
+def _save(target, sidecar, data, state, overwrite):
+    with tempfile.TemporaryDirectory(prefix="pf-save-", dir=target.parent) as temp:
+        stage = Path(temp) / "verified.pdf"
+        record = Path(temp) / "receipt.json"
+        prior = Path(temp) / "previous.json"
+        stage.write_bytes(data)
+        record.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        # Publish the PDF last. If it is locked or a competing writer wins, undo
+        # only our receipt. An interrupted pair will fail the hashes on the next run.
+        ours = record.stat()
+        published = False
+        if overwrite and sidecar.is_file():
+            os.replace(sidecar, prior)
+        try:
+            _publish(record, sidecar, False)
+            published = True
+            _publish(stage, target, overwrite)
+        except OSError as err:
+            if published and sidecar.exists() and os.path.samestat(ours, sidecar.lstat()):
+                sidecar.unlink()
+            if prior.exists():
+                _publish(prior, sidecar, False)
+            if isinstance(err, FileExistsError):
+                raise Failure("output_exists", EXISTS_HINT) from None
+            raise
+
+
+def convert(source, cfg, output_dir=None, offline=False, overwrite=False, *, reuse=False):
     path = Path(source).resolve()
     if path.suffix.lower() != ".xml" or not path.is_file() or path.stat().st_size > net.MAX_FILE:
         raise Failure("invalid_input", "请指定一个不超过 96 MiB 的本地 XML 文件。")
     directory = Path(output_dir).resolve() if output_dir else path.parent
     target = directory / (path.stem + " [阅读版].pdf")
-    if target.is_symlink() or (target.exists() and not overwrite):
-        raise Failure("output_exists", "已存在同名阅读版，请换目录或确认后使用 --overwrite。")
-    root, doi = layout.parse(path.read_bytes())
+    sidecar = target.with_suffix(".pdf.paperfetch.json")
+    if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in (target, sidecar)):
+        raise Failure("output_exists", EXISTS_HINT)
+    if not overwrite and (target.exists() or sidecar.exists()):
+        if reuse and target.is_file() and sidecar.is_file():
+            if cached := _cached(path, target, sidecar):
+                return cached
+        raise Failure("output_exists", EXISTS_HINT)
+    xml = path.read_bytes()
+    xml_sha256 = sha(xml)
+    root, doi = layout.parse(xml)
+    del xml
     doc = layout.Layout(root, doi)
     exe = browser()
     directory.mkdir(parents=True, exist_ok=True)
@@ -177,24 +287,12 @@ def convert(source, cfg, output_dir=None, offline=False, overwrite=False):
         except (ValueError, KeyError, TypeError, IndexError, RecursionError):
             layout.unsupported()
         printed = print_pdf(exe, work, html)
-        logger = logging.getLogger("pypdf")
-        previous = logger.level
-        try:
-            logger.setLevel(logging.CRITICAL + 1)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                data = finish(doc, printed)
-        finally:
-            logger.setLevel(previous)
-    with tempfile.TemporaryDirectory(prefix="pf-save-", dir=directory) as temp:
-        stage = Path(temp) / "verified.pdf"
-        stage.write_bytes(data)
-        if overwrite:
-            os.replace(stage, target)
-        elif os.name == "nt":
-            os.rename(stage, target)  # Windows rename refuses to overwrite an existing destination.
-        else:
-            os.link(stage, target)  # Exclusive publication: never replace a concurrently created copy.
-    return {"ok": True, "id": doi, "format": "pdf", "edition": "reading", "source": "elsevier",
-            "xml_path": str(path), "path": str(target), "sha256": sha(data), "bytes": len(data),
-            "counts": dict(doc.counts)}
+        with quiet_pdf():
+            data = finish(doc, printed, xml_sha256)
+    result = _receipt(path, target, doi, sha(data), len(data), dict(doc.counts))
+    state = {"generator": GENERATOR, "xml_sha256": xml_sha256,
+             "pdf_sha256": result["sha256"], "counts": result["counts"]}
+    _save(target, sidecar, data, state, overwrite)
+    if reuse:
+        result["cached"] = False
+    return result

@@ -1,5 +1,7 @@
 # PaperFetch
 
+[English](README.en.md) · [下载 v0.1.0](https://github.com/Funny1Potato/PaperFetch/releases/tag/v0.1.0) · [MIT 许可](LICENSE)
+
 给 Windows 上的研究者和 AI Agent 使用的文献检索与下载工具。输入 DOI、PMCID 或 arXiv 编号，优先尝试开放全文；有机构授权时也可以使用 Elsevier 或 Wiley 官方接口。命令行返回 JSON，正文留在本地。
 
 **先试一篇开放论文，不需要密钥。** 只有设置凭据时才需要图形界面。无需安装 DSH，也不用启动常驻服务。
@@ -11,9 +13,12 @@
 ```powershell
 py -3 --version
 $pf = ".agents/skills/paper-fetch/paper.py"
+py -3 -B -X utf8 $pf doctor
 py -3 -B -X utf8 $pf status
 py -3 -B -X utf8 $pf download 10.1016/j.fochx.2023.101007 --source pmc --format pdf
 ```
+
+`doctor` 离线检查 Python、Tk、浏览器、阅读版依赖和凭据配置。`ok` 表示基础命令行环境可用；`reading_ready` 单独表示转排环境是否就绪。窗口里也可点「环境自检」。
 
 `status` 只显示配置状态和保存位置，不验证订阅。示例只访问 PMC 相关服务，不会动用 OpenAlex 或出版商额度。成功时从 `results[0].path` 打开 PDF。下载目录默认为 `文献下载`；同一 Windows 账户的其他副本如果保存过目录设置，实际位置以 `status` 为准。
 
@@ -38,7 +43,25 @@ py -3 -B -X utf8 $pf search "black tea aroma" --db europepmc --limit 5
 py -3 -B -X utf8 $pf download PMC10740037 PMC12719204 --source pmc --format pdf
 ```
 
-支持裸 DOI、`https://doi.org/…`、`PMC…` 和 `arXiv:…`。请勿直接粘贴出版商网页或 arXiv 页面链接。排查某一来源的授权时，指定该来源并按需加 `--refresh`；这会跳过缓存，成功后替换同名副本。
+支持 DOI、PMCID、arXiv 编号和常见链接（doi.org、Wiley Online Library 的 `/doi/` 文章页、arXiv 的 `/abs/` 和 `/pdf/`）。只从链接提取编号，不访问粘贴的页面。遇到末尾标点，请核对后去掉引文标点；若标点确实属于 DOI，用 `doi:` 前缀明确保留。来源测试可加 `--refresh`，跳过缓存，校验通过后替换对应副本。
+
+## 批量下载和续传
+
+每次可直接传 1–20 个编号。更长的清单用 UTF-8 TXT（每行一个编号，忽略空行和 `#` 开头的注释），或 UTF-8 CSV（`id`、`doi`、`pmcid`、`arxiv` 四个列名中选一个）。例如，把下面内容保存为 `papers.csv`，其中可选的作者、期刊和标题仅演示命名，不是真实书目：
+
+```csv
+id,year,author,journal,title
+PMC10740037,2023,第一作者,期刊名,示例题名一
+PMC12719204,2025,第一作者,期刊名,示例题名二
+```
+
+```powershell
+py -3 -B -X utf8 $pf download --input-file papers.csv --source pmc --format pdf --output-dir papers --name-style citation --progress --resume
+```
+
+- `--output-dir` 只对本次生效。`--name-style citation` 按 CSV 的年份、第一作者、期刊、题名和短哈希另存到 `named` 子目录。原缓存保留；用 `named_path` 打开命名副本。没有书目信息的行仍用编号，不额外联网查询。
+- `--resume` 适用于最多 1 MiB、500 条的文件清单。每次最多尝试 20 条新任务或失败项，先处理未尝试项。保留输出目录中的 `queue-*.paperfetch.json`，以相同命令继续，程序会复查已保存文件。按篇续传，不续传文件的部分字节。不能与 `--refresh` 同用。
+- `--progress` 将逐条进度写到标准错误，标准输出仍是一份 JSON。`stopped: batch_limit` 表示还有任务；`http_429` 表示被限流，应等待服务允许后再继续，不能循环重试。不要并行运行同一队列。
 
 ## 机构授权与随文阅读版
 
@@ -58,6 +81,8 @@ py -3 -B -X utf8 $pf convert "文献下载/文章.xml" --output-dir "随文阅�
 
 联网补图通过 Elsevier 官方对象接口，可能使用额度。已有完整原图时可加 `--offline`。[原图命名、输出规则和错误说明](PaperFetch%20使用说明.md#把-elsevier-xml-转为随文图表-pdf)。不支持将 PMC JATS XML 转为阅读版。不要把 `--format pdf` 和 `--reading-pdf` 一起使用。
 
+也可在窗口点「XML 转阅读版」→「选择 XML」→「开始转换」，成功后点「打开结果文件」。窗口默认离线，命令行默认可联网补图。请把阅读版和配套的 `.pdf.paperfetch.json` 一起保留。`download --reading-pdf` 会校验后复用匹配的阅读版；手动 `convert` 默认不覆盖。
+
 ## 接入 AI Agent
 
 - **项目 Skill**：把 `.agents/skills/paper-fetch/` 和根目录的启动器按原相对路径复制到目标项目。支持项目技能发现的 Agent 可读取 [SKILL.md](.agents/skills/paper-fetch/SKILL.md)。
@@ -68,6 +93,14 @@ py -3 -B -X utf8 $pf convert "文献下载/文章.xml" --output-dir "随文阅�
 可以这样问 Agent：
 
 > 用 paper-fetch 检索 5 篇关于红茶香气的论文。先列题名、年份、期刊和 DOI，等我选定后只从 PMC 下载 PDF。只告诉我保存位置及失败原因。
+
+## 与 Zotero 配合（可选）
+
+PaperFetch 本身不读写文献库。先核对 DOI 和版本，再将下载的 PDF 拖到 Zotero 的对应条目上。若 Agent 另有可写附件的 Zotero 工具，可按以下方式提出要求：
+
+> 只核对我指定的 Zotero 分类。按 DOI 匹配本批成功的 PDF，跳过已有全文的条目；单列重复或不确定项。先给我看文件与条目的对应关系，确认后再挂接。把重排文件标为「XML 转排阅读版」。
+
+上传和同步前请确认论文许可与机构规则允许。密钥和校验文件不属于论文附件。
 
 ## 隐私和使用范围
 
@@ -81,6 +114,6 @@ py -3 -B -X utf8 $pf convert "文献下载/文章.xml" --output-dir "随文阅�
 py -3 -B -X utf8 -m unittest discover -s .agents/skills/paper-fetch -v
 ```
 
-请显式指定测试目录。完整测试需要 Windows 桌面环境、Tk 和转排依赖；缺少可选依赖时会跳过部分转排测试。测试使用临时文件、模拟响应和虚构凭据，不需要真实订阅。
+也可在仓库根目录直接执行 `py -3 -m unittest discover`。完整测试需要 Windows 桌面环境、Tk 和转排依赖；缺少可选依赖时会跳过部分转排测试。测试使用临时文件、模拟响应和虚构凭据，不需要真实订阅。
 
 [详细使用说明](PaperFetch%20使用说明.md) · [Agent 调用说明](.agents/skills/paper-fetch/SKILL.md)

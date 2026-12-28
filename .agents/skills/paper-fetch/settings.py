@@ -8,6 +8,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import doctor
 import paper
 import vault
 
@@ -36,6 +37,10 @@ def merge_changes(current, edits, removals, output):
     return vault.validate(updated)
 
 
+def local_path(path):
+    return path.is_absolute() and not path.anchor.startswith(("\\", "//"))
+
+
 class Panel:
     def __init__(self, root):
         self.root = root
@@ -50,6 +55,7 @@ class Panel:
         self.folder = tk.StringVar(value=self.status["output"])
         self.events = queue.Queue()
         self.busy = False
+        self.download_path = self.reading_path = None
         root.protocol("WM_DELETE_WINDOW", self.close)
         top = tk.Frame(root, bg=CARD)
         top.pack(fill="x")
@@ -64,7 +70,7 @@ class Panel:
         tabs = tk.Frame(root, bg=CARD)
         tabs.pack(fill="x")
         self.tabs, self.lines = [], []
-        for i, name in enumerate(("密钥与目录", "单篇试下载")):
+        for i, name in enumerate(("密钥与目录", "单篇试下载", "XML 转阅读版")):
             box = tk.Frame(tabs, bg=CARD)
             box.pack(side="left", padx=(p(26) if not i else p(12), 0))
             btn = self.button(box, name, lambda idx=i: self.show(idx), "tab")
@@ -73,9 +79,12 @@ class Panel:
             line.pack(fill="x")
             self.tabs.append(btn)
             self.lines.append(line)
-        self.pages = [tk.Frame(root, bg=BG) for _ in range(2)]
+        self.check_btn = self.button(tabs, "环境自检", self.diagnose, "link")
+        self.check_btn.pack(side="right", padx=p(26))
+        self.pages = [tk.Frame(root, bg=BG) for _ in self.tabs]
         self.settings_page(self.pages[0])
         self.test_page(self.pages[1])
+        self.reading_page(self.pages[2])
         self.sync()
         self.show(0)
         root.update_idletasks()
@@ -206,18 +215,95 @@ class Panel:
         self.start_btn = self.button(row, "开始下载", self.start, "primary")
         self.start_btn.pack(side="right")
         self.button(row, "填入开放示例", self.example, "link").pack(side="right", padx=p(14))
-        results = self.card(page, "下载结果", "只显示来源、保存位置和诊断，不显示凭据。")
-        self.report = tk.Text(results, height=8, width=1, wrap="word", font=self.font(13), fg=SUB, bg="#F5F8FA",
-                              relief="flat", padx=p(12), pady=p(10), spacing3=p(3))
-        scroll = ttk.Scrollbar(results, orient="vertical", command=self.report.yview)
-        self.report.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.report.pack(fill="both", expand=True)
+        self.report = self.report_box(page, "下载结果", "只显示来源、保存位置和诊断，不显示凭据。")
         self.display("可先用开放示例检查下载链路。\n\n验证 Wiley 时请选择 Wiley，并输入学校已订阅的 DOI。\n验证 Elsevier 时如无 PDF 权限，将尝试获取全文 XML。")
         foot = tk.Frame(page, bg=BG)
         foot.pack(side="bottom", fill="x")
-        self.button(foot, "打开下载目录", self.open_folder).pack(side="right")
+        self.open_download = self.result_button(foot, lambda: self.open_file(self.download_path))
+        self.button(foot, "打开下载目录", self.open_folder).pack(side="right", padx=p(8))
         self.label(foot, "试下载会重新请求原文，成功后更新同名副本。", 12, color=SUB).pack(side="left")
+
+    def reading_page(self, page):
+        p = self.p
+        self.xml_file = tk.StringVar()
+        self.output_dir = tk.StringVar()
+        self.offline = tk.BooleanVar(value=True)
+        card = self.card(page, "Elsevier 全文 XML", "一次选择一个本地文件，不支持 PMC JATS。")
+        inputs = tk.Frame(card, bg=CARD)
+        inputs.pack(fill="x", pady=p(5))
+        inputs.grid_columnconfigure(1, weight=1)
+        self.reading_controls = []
+        for i, (label, var, button, choose) in enumerate((
+                ("本地文件", self.xml_file, "选择 XML", self.choose_xml),
+                ("输出目录", self.output_dir, "选择目录", self.choose_output))):
+            self.label(inputs, label, 13, True).grid(row=i, column=0, sticky="w")
+            self.entry(inputs, textvariable=var, state="readonly", readonlybackground="#F9FBFC").grid(
+                row=i, column=1, sticky="ew", padx=p(10), pady=p(4))
+            picker = self.button(inputs, button, choose)
+            picker.grid(row=i, column=2, sticky="ew")
+            self.reading_controls.append(picker)
+        clear = self.button(inputs, "清空", lambda: self.output_dir.set(""), "link")
+        clear.grid(row=1, column=3, padx=(p(6), 0))
+        row = tk.Frame(card, bg=CARD)
+        row.pack(fill="x")
+        offline = tk.Checkbutton(row, text="离线（只使用本地原图）", variable=self.offline, font=self.font(13),
+                                 fg=INK, bg=CARD, activebackground=CARD)
+        offline.pack(side="left")
+        self.reading_controls.extend((clear, offline))
+        self.convert_btn = self.button(row, "开始转换", self.convert, "primary")
+        self.convert_btn.pack(side="right")
+        self.label(card, "取消离线后，可能使用已保存的 Elsevier 凭据联网补图并消耗额度。", 12, color=SUB).pack(anchor="w")
+        self.conversion = self.report_box(page, "转换结果", "阅读版为重排 PDF，页码与原刊不同。", height=6)
+        foot = tk.Frame(page, bg=BG)
+        foot.pack(side="bottom", fill="x")
+        self.open_reading = self.result_button(foot, lambda: self.open_file(self.reading_path))
+        self.label(foot, "保留原 XML，不覆盖已有阅读版。", 12, color=SUB).pack(side="left")
+        self.reset_reading()
+        for var in (self.xml_file, self.output_dir):
+            var.trace_add("write", self.reset_reading)
+
+    def reset_reading(self, *_):
+        self.reading_path = None
+        self.open_reading.configure(state="disabled")
+        self.display("输出目录留空时，阅读版保存在 XML 旁边。\n离线原图示例：文章.xml 对应 文章.images/gr1_high.jpg。",
+                     box=self.conversion)
+
+    def choose_xml(self):
+        path = filedialog.askopenfilename(parent=self.root, title="选择 Elsevier 全文 XML",
+                                          initialdir=self.status["output"], filetypes=[("XML 文件", "*.xml")])
+        if path:
+            self.xml_file.set(str(Path(path)))
+
+    def choose_output(self):
+        path = filedialog.askdirectory(parent=self.root, title="选择阅读版输出目录")
+        if path:
+            self.output_dir.set(str(Path(path)))
+
+    def report_box(self, page, title, note, height=8):
+        results = self.card(page, title, note)
+        box = tk.Text(results, height=height, width=1, wrap="word", font=self.font(13), fg=SUB, bg="#F5F8FA",
+                      relief="flat", padx=self.p(12), pady=self.p(10), spacing3=self.p(3))
+        scroll = ttk.Scrollbar(results, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        box.pack(fill="both", expand=True)
+        return box
+
+    def result_button(self, parent, command):
+        button = self.button(parent, "打开结果文件", command)
+        button.configure(state="disabled")
+        button.pack(side="right")
+        return button
+
+    def open_file(self, name):
+        path = Path(name or "")
+        try:
+            if (not local_path(path) or path.suffix.lower() not in (".xml", ".pdf")
+                    or path.is_symlink() or not path.is_file()):
+                raise OSError
+            os.startfile(str(path))
+        except OSError:
+            messagebox.showerror("打开失败", "请确认结果文件仍在本机，并已设置对应的默认应用。", parent=self.root)
 
     def example(self):
         self.identifier.delete(0, "end")
@@ -232,15 +318,100 @@ class Panel:
         except OSError:
             self.display("无法打开已设置的下载目录。", RED)
 
-    def display(self, text, color=SUB):
-        self.report.configure(state="normal", fg=color)
-        self.report.delete("1.0", "end")
-        self.report.insert("1.0", text)
-        self.report.configure(state="disabled")
+    def display(self, text, color=SUB, box=None):
+        box = box or self.report
+        box.configure(state="normal", fg=color)
+        box.delete("1.0", "end")
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+
+    def run_task(self, button, progress, done, fn, *args):
+        # Only the Tk thread reads widgets or updates them. One job owns the queue.
+        self.busy = True
+        label = button["text"]
+        button.configure(text=progress)
+        controls = (self.start_btn, self.convert_btn, self.check_btn, *self.reading_controls)
+        for control in controls:
+            control.configure(state="disabled")
+
+        def finish():
+            try:
+                result = self.events.get_nowait()
+            except queue.Empty:
+                self.root.after(120, finish)
+                return
+            self.busy = False
+            button.configure(text=label)
+            for control in controls:
+                control.configure(state="normal")
+            done(result)
+
+        threading.Thread(target=lambda: self.events.put(paper.safe_call(fn, *args)), daemon=True).start()
+        self.root.after(120, finish)
+
+    def diagnose(self):
+        if not self.busy:
+            self.run_task(self.check_btn, "检查中…", self.show_checks, doctor.run)
+
+    def show_checks(self, result):
+        if "suggestions" not in result:
+            messagebox.showerror("环境自检", result.get("message", "自检失败。"), parent=self.root)
+            return
+
+        def state(ready):
+            return "就绪" if ready else "未就绪"
+
+        lines = [f"Python {result['python']}  ·  基础命令行：{state(result['ok'])}",
+                 f"Tk：{state(result['tk'])}  ·  Chrome / Edge：{state(result['browser'])}",
+                 f"阅读版环境：{state(result['reading_ready'])}",
+                 "  ·  ".join(f"{name}：{state(ready)}" for name, ready in result["packages"].items()),
+                 "", *result["suggestions"], "本次检查未联网，不验证 API 授权。"]
+        messagebox.showinfo("环境自检", "\n".join(lines), parent=self.root)
+
+    def convert(self):
+        if self.busy:
+            return
+        self.reading_path = None
+        self.open_reading.configure(state="disabled")
+        path = self.xml_file.get()
+        output_dir = self.output_dir.get() or None
+        offline = self.offline.get()
+        if Path(path).suffix.lower() != ".xml" or any(not local_path(Path(p)) for p in (path, output_dir) if p):
+            self.display("请选择本机的 XML 文件和本地输出目录（可留空）。", RED, self.conversion)
+            return
+        if not offline and self.dirty():
+            self.display("联网补图前，请先返回「密钥与目录」保存设置。", RED, self.conversion)
+            return
+        try:
+            cfg = {} if offline else vault.load()
+        except vault.SettingsError as exc:
+            self.display(str(exc), RED, self.conversion)
+            return
+        self.display("正在离线转换…" if offline else "正在转换，可能联网补图…", box=self.conversion)
+        self.run_task(self.convert_btn, "转换中…", self.finish_reading,
+                      paper.reading_copy, path, cfg, output_dir, offline, False)
+
+    def finish_reading(self, result):
+        if not result["ok"] or result.get("edition") != "reading":
+            code = result.get("code", "unexpected")
+            message = result.get("message", "未能确认生成阅读版。")
+            if code == "output_exists":
+                message = "已有同名阅读版或校验文件，未覆盖。请先检查已有文件或另选输出目录。"
+            self.display(f"转换失败  ·  {code}\n{message}", RED, self.conversion)
+            return
+        self.reading_path = result["path"]
+        self.open_reading.configure(state="normal")
+        counts = result.get("counts", {})
+        action = "已复用" if result.get("cached") else "已生成"
+        lines = [f"{action} XML 转排阅读版  ·  {counts.get('pages', 0)} 页  /  {counts.get('images', 0)} 张图片  /  "
+                 f"{counts.get('tables', 0)} 个表格", self.reading_path, result.get("rights", "请按原文许可使用。")]
+        self.display("\n".join(lines), ACCENT, self.conversion)
 
     def start(self):
         if self.busy:
             return
+        self.download_path = None
+        self.open_download.configure(state="disabled")
         if self.dirty():
             self.display("你有尚未保存的修改，请先返回「密钥与目录」保存设置。", RED)
             return
@@ -250,21 +421,13 @@ class Panel:
         except (paper.Failure, vault.SettingsError) as exc:
             self.display(str(exc), RED)
             return
-        self.busy = True
-        self.start_btn.configure(state="disabled", text="下载中…")
         self.display("正在请求全文并检查文件，请稍候…\nWiley 两次请求之间至少间隔 10 秒。")
-        threading.Thread(target=lambda: self.events.put(paper.safe_call(job.run)), daemon=True).start()
-        self.root.after(120, self.finish)
+        self.run_task(self.start_btn, "下载中…", self.finish_download, job.run)
 
-    def finish(self):
-        try:
-            result = self.events.get_nowait()
-        except queue.Empty:
-            self.root.after(120, self.finish)
-            return
-        self.busy = False
-        self.start_btn.configure(state="normal", text="开始下载")
+    def finish_download(self, result):
         if result["ok"]:
+            self.download_path = result["path"]
+            self.open_download.configure(state="normal")
             lines = ["已下载  ·  {}   /   {}   /   {:.2f} MB".format(result["source"], result["format"].upper(), result["bytes"] / 1048576),
                      result["path"], result.get("rights", "请按原文许可使用。")]
         else:
@@ -275,7 +438,7 @@ class Panel:
 
     def close(self):
         if self.busy:
-            messagebox.showinfo("下载中", "请等待本次试下载结束后再关闭。", parent=self.root)
+            messagebox.showinfo("任务进行中", "请等待本次任务结束后再关闭。", parent=self.root)
             return
         if not self.dirty() or messagebox.askyesno("放弃更改？", "尚未保存设置，确定要退出吗？", parent=self.root):
             self.root.destroy()

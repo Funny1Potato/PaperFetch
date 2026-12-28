@@ -1,6 +1,6 @@
 # PaperFetch · 文献下载助手
 
-当前工作区已经接入 `paper-fetch`，不必安装插件或启动常驻服务。需要 Windows 和带 Tk 的 Python 3.10+，基础下载不依赖第三方 Python 包；可选的 PDF 转排功能使用额外依赖，见下文。
+PaperFetch 是 Windows 上的独立命令行工具和项目 Skill。需 Python 3.10+，设置窗口还需要 Tcl/Tk。基础下载仅用标准库，PDF 转排使用额外依赖。使用前请完整解压，保留隐藏目录 `.agents`。无需安装 DSH。
 
 ## 第一次使用
 
@@ -29,7 +29,7 @@
 
 ## 把 Elsevier XML 转为随文图表 PDF
 
-直接告诉 Agent：
+在图形界面打开「XML 转阅读版」，选择一份 XML 和可选的输出目录，点「开始转换」。默认只读本地原图；如需授权联网补图，先保存 Elsevier 配置，再取消离线勾选。也可以直接告诉 Agent：
 
 > 用 paper-fetch 把这几份 Elsevier XML 转成 PDF，插图随正文，保留原文件。
 
@@ -48,11 +48,17 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py convert "文献下载/文�
 python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodchem.2024.139772 --source elsevier --reading-pdf
 ```
 
-默认在原文件旁创建 `文章 [阅读版].pdf`。阅读版与下载缓存分开，不改动原 XML 或原 PDF。已存在时不覆盖；需要重排时换一个输出目录，或确认后对 `convert` 加 `--overwrite`。普通下载命令和设置窗口的试下载行为不变。
+默认在 XML 旁创建 `文章 [阅读版].pdf` 和配套 `.pdf.paperfetch.json` 校验文件。手动转换不覆盖已有文件；换目录或明确确认后用 `convert --overwrite` 重排。联动下载会校验 XML 与 PDF 的 SHA-256、生成器版本及 PDF 内嵌信息，匹配才复用。旧版缺少校验文件、校验失败或同名冲突时保留原件并返回 `output_exists`，可查看 `existing_path`。这些检查用于识别配对错误，不是数字签名。
 
 - 已有原图可按 XML 对象清单放入同目录的 `文章.images`，如 `gr1_high.jpg`、`ga1_high.jpg`。优先匹配高清对象，清单无高清时匹配 `gr1_standard.jpg` 等。只使用本地图时加 `--offline`。联网补图用于当次打印，不另存图库。
 - `unplaced_float` 表示图表缺少可靠位置，`missing_image`、`missing_object`、`image_mismatch` 表示未取得或无法校验图件。遇到这些情况不会输出缺图版，也不会覆盖已有 PDF。每篇限 100 张不同图件，单张 32 MiB，合计 256 MiB。
 - 回执中 `edition: reading` 表示随文阅读版，`counts` 报告页数、正文图、表格、图文摘要和实际图件数等。联动转换时 `download.path` 为原 XML，转换成功后 `path` 才是阅读版。只要原始 PDF 请用 `--format pdf`，不要加 `--reading-pdf`。
+
+## 队列与导出
+
+参见[批量下载和续传](README.md#批量下载和续传)。进度文件只记录队列标识和各行尝试次数，不保存密钥、全文或其他路径。改动清单、来源、格式或命名选项会使用不同进度文件。`index` 从 1 开始，指数据行序号，不含表头、注释和空白行。`invalid_checkpoint` 时请保留并移走异常进度文件，或改用新目录。`checkpoint_io` 时检查目录是否可写。若命名副本导出失败，`download` 中可能仍有已保存的结果。
+
+对接文献管理工具时参见[与 Zotero 配合](README.md#与-zotero-配合可选)，按使用许可管理原件和副本。
 
 ## 运行与隐私
 
@@ -69,6 +75,7 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download 10.1016/j.foodche
 
 ```powershell
 py -3 -B .agents/skills/paper-fetch/settings.py
+py -3 -B .agents/skills/paper-fetch/paper.py doctor
 py -3 -B .agents/skills/paper-fetch/paper.py status
 py -3 -B .agents/skills/paper-fetch/paper.py search "black tea aroma" --limit 5
 py -3 -B .agents/skills/paper-fetch/paper.py download 10.1016/j.fochx.2023.101007 --source oa --format pdf
