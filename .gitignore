@@ -1,0 +1,46 @@
+# Local credentials and development environments
+.env
+.env.*
+*.dpapi
+*.pem
+*.key
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Research data and outputs, even if a custom directory is used
+文献下载/
+随文阅读版/
+*.images/
+*.pdf
+*.xml
+*.nxml
+*.part
+*.zip
+*.tgz
+*.docx
+*.xlsx
+*.csv
+*.tsv
+*.bib
+*.ris
+*.jsonl
+*.log
+*.sqlite*
+*导入计划*.json
+*匹配结果*.json
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini

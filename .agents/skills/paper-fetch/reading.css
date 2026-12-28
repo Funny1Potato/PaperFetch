@@ -1,0 +1,48 @@
+@page {size: A4; margin:19mm 20mm 19mm 21mm;
+ @top-left {content: "PAPERFETCH    /    READING EDITION";font:700 8pt "Segoe UI"; color:#00746e; letter-spacing:.8pt; border-bottom:.6pt solid #b1cecc; margin:0 0 4mm;padding-top:3mm;}
+ @top-right {content: "@@JOURNAL@@"; font:9pt "Segoe UI"; color:#344d62; border-bottom:.6pt solid #b1cecc; margin:0 0 4mm;padding-top:3mm;}
+ @bottom-left {content:"XML READING COPY     /     NOT THE PUBLISHER PDF";font:700 7.4pt "Segoe UI"; color:#446375; letter-spacing:.4pt; border-top:.5pt solid #c8d7df; margin:4mm 0 0;padding-bottom:3mm;}
+ @bottom-right {content:counter(page) "    /    " counter(pages); font:700 8.6pt "Segoe UI";color:#00746e;border-top:.5pt solid #c8d7df; margin:4mm 0 0;padding-bottom:3mm;}
+}
+@page wide {size:A4 landscape; margin:19mm 16mm;}
+*{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+html,body{margin:0;padding:0;color:#142632;font:11.4pt/1.43 Cambria,"Times New Roman",serif;overflow-wrap:anywhere}
+body{width:100%} p{margin:0 0 7.4pt;orphans:3;widows:3;text-align:justify;hyphens:manual}
+a{color:#14657a;text-decoration:none} a[href^="#"]{color:#006c72} sup,sub{font-size:73%;line-height:0} .sc{font-variant:small-caps}
+h1,h2,h3,h4,h5,h6,.bar,.contents,.aff,.info,.caption,.tabledata,.bibliography,.meta,.author,.label,.notice,.tag,.keyword,.bio,.intro,.back{font-family:"Segoe UI",Arial,sans-serif}
+h1,h2,h3,h4,h5,h6{break-after:avoid;break-inside:avoid;text-align:left;line-height:1.23;margin:14pt 0 6pt;font-weight:650;color:#153750}
+h1{font:700 21.5pt/1.16 Cambria,serif;margin:10pt 0 11pt;color:#102e47}
+h2{font-size:15pt;color:#0d535a;border-top:1pt solid #a7c4c9;padding-top:7pt} h3{font-size:12.7pt} h4,h5,h6{font-size:11pt;color:#17545d}
+.num{color:#00877e;margin-right:6pt} .intro{font-weight:600;font-size:9.4pt;line-height:1.55;color:#00746e}
+.bar{display:flex;align-items:center;justify-content:space-between;padding:6pt 0;color:#17676b;font-size:9pt;line-height:1.25;break-after:avoid}
+.tag{font-size:8pt;letter-spacing:.65pt;font-weight:700;color:#006d67}
+.author{font-size:10.3pt;color:#293f53;line-height:1.56;margin:0 0 10pt;font-weight:600}
+.author sup{color:#00746e;font-weight:500} .small{font-size:9.1pt;line-height:1.35}
+.meta,.notice,.back{font-size:8.8pt;line-height:1.4;color:#486373;margin:7pt 0;break-inside:avoid}
+.contents{background:#eaf4f3;border-left:2.8pt solid #007a70;padding:7pt 10pt;margin:9pt 0 11pt;break-inside:avoid;font-size:9.2pt;font-weight:600;line-height:1.6}
+.contents a{display:inline-block;margin-right:11pt;} .contents a:last-child{margin:0}
+.abstract p{font-size:10.9pt;line-height:1.39} .abstract h2{border:0;padding:0;margin-top:10pt} .abstract h3{font-size:10.6pt;margin:5pt 0 3pt}
+.keyword{font-size:9.2pt;line-height:1.5;margin-bottom:6pt;color:#284a59;break-inside:avoid}
+.aff{font-size:9.3pt;color:#314957;margin:0 0 5pt;line-height:1.4;break-inside:avoid} .aff strong{color:#00746e}
+.affiliations{margin:0 0 14pt}.equation{text-align:center;padding:8pt 0 12pt;font-size:11.7pt;break-inside:avoid;position:relative}
+.equation .label{position:absolute;right:0;font-size:9pt;color:#173e51}math{font-family:"Cambria Math",math} .equation math{margin:0 auto}
+.image{margin:0 auto 10pt;text-align:center;line-height:0}.image img{max-width:100%;height:auto;width:auto;object-fit:contain;display:block;margin:auto}
+.caption{margin:4pt 0;font-size:9.45pt;line-height:1.37;color:#273946;orphans:3;widows:3}
+.caption p{text-align:left;margin:0 0 4pt}figure .caption{border-left:2.1pt solid #1d817d;padding-left:8pt}
+.inlineimg{height:auto;width:auto;max-width:100%;max-height:31mm;display:block;margin:2pt auto;object-fit:contain}
+.bio{break-inside:avoid;display:flex;gap:12pt;align-items:flex-start;font-size:9.5pt;margin:7pt 0}.portrait{width:21mm;height:auto}
+.wide{page:wide}.tabledata{font-size:8.7pt;line-height:1.33}.tabledata .caption{break-after:avoid;margin:3pt 0 9pt}
+table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:inherit}.dense{font-size:8.4pt}thead{display:table-header-group;break-inside:avoid}
+hr{border:0;border-top:.6pt solid #acc9c8}th,td{padding:3.3pt 4pt;text-align:left;vertical-align:top;border:0;border-bottom:.45pt solid #c9dadc}th{background:#1c505b;color:white;font-weight:600;vertical-align:middle}th a{color:white!important}
+tr{break-inside:avoid}tbody tr:nth-child(even){background:#f3f7f8}td.group{background:#dbeceb;font-weight:600;color:#125853}td p,td ul{margin:0 0 3pt;text-align:left}td ul{list-style:none;padding-left:0}li{margin:0 0 2pt}
+.bibliography .bar{margin:0 0 10pt;border-bottom:1pt solid #9cb9b9}.entry{font:9.45pt/1.43 "Segoe UI",Arial,sans-serif;break-inside:avoid;padding:6.4pt 0 6.4pt 23pt;border-bottom:.45pt solid #d2dfe1;position:relative;overflow-wrap:anywhere}
+.idx{position:absolute;left:0;top:7.5pt;color:#087177;font-size:8pt;font-weight:700}.refdoi{font-size:8.5pt}
+.heading{color:#0e6466;font-weight:600}.aside{padding:7pt 11pt;border-left:2pt solid #c08432;background:#fff7e9;font:9pt/1.5 "Segoe UI";margin:7pt 0;break-inside:avoid}
+figure {break-inside:avoid; margin:11pt 0 15pt; padding:7pt 0; border-top:.5pt solid #abcac9; border-bottom:.5pt solid #c6d9dc}
+.caption strong {font-weight:700;color:#006c72;margin-right:6pt}
+figcaption p:first-of-type {display:inline}
+figcaption {break-before:avoid}
+.map {font:9pt/1.5 "Segoe UI",Arial,sans-serif; padding:7pt 9pt; margin:9pt 0 13pt; background:#edf5f4;break-inside:avoid}
+.map a {display:inline-block;margin-right:9pt}
+.tabledata {margin:9pt 0 14pt}
+.bibliography {break-before:page}
