@@ -8,6 +8,7 @@ Give your agent a title, a paper link or a list of DOIs. PaperFetch looks for op
 
 - **Search** by title or keyword, or supply a DOI, PMCID, arXiv ID or supported article link.
 - **Download** from PMC, arXiv, PLOS, Unpaywall, OpenAlex, Elsevier and Wiley.
+- **Handle supplements**: list from local XML, resume or import files separately, and optionally summarize table structure offline.
 - **Create reading PDFs** from structured Elsevier full-text XML, placing original figures near the paragraphs that discuss them.
 - **Process lists** from TXT or CSV, resume by paper, reuse cached files and name copies from citation metadata.
 - **Keep credentials local.** Keys are encrypted on your computer. You do not need to paste them into chat.

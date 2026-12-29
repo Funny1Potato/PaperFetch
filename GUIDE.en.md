@@ -59,6 +59,42 @@ py -3 -B -X utf8 $pf download --input-file papers.csv --source oa --format pdf -
 - `--resume` requires a list and cannot be combined with `--refresh`. Keep `queue-*.paperfetch.json` in the output folder. Edited rows or different source, format or naming options select a different queue. `--progress` writes one JSON event per processed row to stderr.
 - HTTP 429 stops the run immediately. Respect the service cooldown before resuming; do not loop on failures. `not_attempted` counts rows not processed in that run. Results use 1-based list indices, not physical file line numbers.
 
+## Supplements without another article request
+
+Use the CLI or ask the agent to list attachments offline first, then fetch only the selected missing files. These options require v0.2.0 or later.
+
+```powershell
+$xml = Read-Host "Local XML file"
+py -3 -B -X utf8 $pf download $xml --list-supplements
+py -3 -B -X utf8 $pf download $xml --supplements
+py -3 -B -X utf8 $pf download $xml --supplements --ref mmc2
+py -3 -B -X utf8 $pf download --input-file papers.txt --supplements --resume --progress
+```
+
+- `--list-supplements` is local and read-only (up to 20 papers, no `--resume`). `--supplements` never requests an article PDF or XML. Do not combine either with refresh, a specific article format, reading editions or citation naming. Pass a local XML/NXML path or an identifier. Relative paths use the current directory. XML outputs default to the input folder; identifiers use the configured cache. `--output-dir` selects another folder for both cache lookup and output. Select a specific XML or source when versions differ.
+- **Elsevier** matches `e-component` locators to `mmcN` objects, excluding figure renditions and author manuscripts. With just a DOI/PDF or missing names it can request the [object inventory](https://dev.elsevier.com/sd_object_retrieval_views.html) and files via the [Object Retrieval API](https://dev.elsevier.com/documentation/ObjectRetrievalAPI.wadl). These requests require entitlements and can consume object quota.
+- **PMC** matches JATS supplement paths against the [verified OA version](https://pmc-oa-opendata.s3.amazonaws.com/README.txt), not all media. Without XML, specify a known `--source pmc --pmc-file $relative` alongside the identifier and `--supplements`. For ambiguous versions, it checks local file digests against up to eight recent releases and stops if unresolved.
+- **Wiley** accepts local WileyML/JATS with `--source wiley`, or a DOI with an official filename and optional same-DOI Wiley link. No TDM token is sent to the attachment site. Omit `--wiley-url $link` to record a manual handoff. A 403 is not automatically retried. Obtain the original through official channels and import it by its exact filename, using the same identifier or XML and output directory:
+
+```powershell
+$id = Read-Host "Wiley DOI"
+$name = Read-Host "Official attachment filename"
+$link = Read-Host "Official Wiley attachment URL without credentials"
+py -3 -B -X utf8 $pf download $id --source wiley --supplements --wiley-file $name --wiley-url $link
+$original = Read-Host "Path of the original file"
+py -3 -B -X utf8 $pf download $id --source wiley --import-supplement $original
+```
+
+See `results[].article` separately from `supplements[]`. `listed` is discovery, `partial` means some files succeeded, and `discovered_not_downloaded` preserves the error and official entry. `imported` means a validated local copy, not a grant of access. Check `warnings` and `inventory_incomplete`; an empty list does not establish absence. `--ref` selects one unique reference or filename.
+
+Keep each `*.supplements/` directory with its unencrypted receipts (identifiers, source, filename, MIME, expected/actual bytes, UTC time, SHA-256, path and validation; unknowns are null). Run the same command to recheck and resume by whole file; originals are not overwritten. Limits: 200 files per article, 96 MiB each. On HTTP 429, `attachment_not_attempted` counts the remaining files and `not_attempted` the remaining papers. Stop and respect the cooldown. Common Office, PDF, ZIP, text, image and media formats are structurally checked, not scanned for malware. Standalone `.xml` attachments and other unsupported formats are listed but not saved (`unsupported_format`). Article XML still works as inventory input.
+
+Optional `py -3 -B -X utf8 $pf summarize-supplement $table` reads a local XLSX or UTF-8 CSV/TSV only (8 MiB, 32 sheets, 250,000 cells total). It never prints cell values, names or paths.
+
+- `rows` includes titles and headers. `header_rows` estimates leading non-data rows from the first six rows, including merged XLSX headings. Numeric, empty, missing and unparsed counts exclude those rows. Formulas are not evaluated; formulas and formatted mean ± error pairs count as unparsed, not missing.
+- `column_hints` assigns each one-based column a single hint: `raw_measurement`, `group_mean`, `compound_list`, `identifier`, `statistic`, `sample_measurement` or `unknown`. Sample measurements may be processed, not raw.
+- `duplicate_header_hints` flags repeated labels within a parent group. `numbered_group_hints` flags balanced numbered series, not replicates. `replicate_hints` requires explicit replicate labels, consistent unit labels and numeric support in every column. No hint proves independence or sample size.
+
 ## Illustrated PDF reading editions
 
 Install the optional packages into the same Python environment and install Chrome or Edge. Chrome/Edge prints locally with an isolated temporary profile. No browser session is used to retrieve full text.

@@ -6,29 +6,20 @@ import os
 import re
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 import jobs
 import net
+import pmc
+import supplements
 import vault
-from discovery import EPMC, normalize, search
+from discovery import normalize, search
 from net import VERSION, Failure
 
-PMC = "https://pmc-oa-opendata.s3.amazonaws.com/"
 SOURCES = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex")
 FORMATS = ("auto", "pdf", "xml")
 RIGHTS = "机构授权内容仅限许可用途。不得默认传给外部模型或转发；按协议管理保存期限。"
-
-
-def _xml(data):
-    if b"<!ENTITY" in data.upper() or b"\x00" in data:
-        raise Failure("unsafe_xml", "XML 包含自定义实体或不支持的编码。")
-    try:
-        return ET.fromstring(data)
-    except (ValueError, ET.ParseError, LookupError):
-        raise Failure("invalid_xml", "未收到完整的 XML。") from None
 
 
 def _require_elsevier_multipage(data):
@@ -76,7 +67,7 @@ def check_file(data, fmt, identifier=None, source=None):
         if source == "elsevier":
             _require_elsevier_multipage(data)
         return
-    root = _xml(data)
+    root = pmc.parse_xml(data)
     def tag(node):
         return node.tag.rsplit("}", 1)[-1].lower()
 
@@ -122,33 +113,6 @@ def routes(identifier, source):
     if source == "auto" and pub:
         selected.append(pub)
     return selected
-
-
-def _pmc_record(identifier):
-    pmcid = identifier
-    if identifier.startswith("10."):
-        query = urlencode({"query": f'DOI:"{identifier}"', "format": "json", "pageSize": 10})
-        hits = net.metadata(EPMC + "search?" + query)["resultList"]["result"]
-        pmcid = next((x["pmcid"] for x in hits if x.get("pmcid") and
-                      str(x.get("doi")).lower() == identifier.lower()), "")
-    if not re.fullmatch(r"PMC[1-9]\d{0,11}", pmcid):
-        raise Failure("no_pmcid", "Europe PMC 未匹配到该 DOI 的 PMCID。")
-    listing = _xml(net.get(PMC + "?list-type=2&prefix=" + pmcid + ".&delimiter=/", limit=512000))
-    versions = [int(m[1]) for node in listing.findall("./{*}CommonPrefixes/{*}Prefix")
-                if (m := re.fullmatch(pmcid + r"\.(\d+)/", node.text or ""))]
-    if not versions:
-        raise Failure("no_pmc_release", "PMC 公开数据集中没有可用版本。")
-    base = f"{pmcid}.{max(versions)}"
-    url = PMC + base + "/" + base
-    record = net.metadata(url + ".json")
-    if record.get("pmcid") != pmcid or (identifier.startswith("10.") and
-            str(record.get("doi")).lower() != identifier.lower()):
-        raise Failure("wrong_article", "PMC 记录与请求的文章不符。")
-    if record.get("is_retracted"):
-        raise Failure("retracted", "PMC 已标记撤稿，停止自动下载。")
-    if record.get("is_pmc_openaccess") is not True:
-        raise Failure("not_oa", "不是 PMC 开放获取子集。")
-    return url, record
 
 
 def _repository(identifier, email):
@@ -213,7 +177,7 @@ class Fetch:
             return net.get("https://arxiv.org/pdf/" + self.id[6:]), None
         if src == "pmc":
             if self.pmc is None:
-                self.pmc = _pmc_record(self.id)
+                self.pmc = pmc.article(self.id)
             base, rec = self.pmc
             if not rec.get(fmt + "_url"):
                 raise Failure("no_format", "PMC 该版本未提供此格式。")
@@ -342,12 +306,23 @@ def reading_copy(path, cfg, output_dir=None, offline=False, overwrite=False, *, 
 
 
 def cli(opts):
+    if opts.command == "summarize-supplement":
+        return supplements.summarize(opts.path)
     if opts.command == "search":
         return search(opts.query, opts.limit, opts.db)
     if opts.command == "doctor":
         import doctor
         return {"version": VERSION, **doctor.run()}
-    cfg = {} if opts.command == "convert" and opts.offline else vault.load()
+    si = opts.command == "download" and supplements.requested(opts)
+    if si and opts.input_file:
+        opts.input_file = str(supplements.local(opts.input_file))
+    local_only = si and (opts.list_supplements or opts.import_supplement)
+    if local_only and (opts.output_dir or (opts.ids and all(
+            x.lower().endswith((".xml", ".nxml")) and not x.lower().startswith(("10.", "doi:", "https:", "http:"))
+            for x in opts.ids))):
+        cfg = {"output": str(vault.DEFAULT_OUTPUT)}
+    else:
+        cfg = {} if opts.command == "convert" and opts.offline else vault.load()
     if opts.command == "status":
         return {"ok": True, **vault.status(cfg)}
     reading_pdf = getattr(opts, "reading_pdf", False)
@@ -362,6 +337,8 @@ def cli(opts):
             raise Failure("invalid_output", "请选择本机目录。")
         cfg = dict(cfg, output=str(dest))
     rows = jobs.inputs(opts)
+    if si:
+        return supplements.run(opts, cfg, rows, Fetch, publisher, safe_call)
 
     def fetch_one(raw, cache_only):
         if opts.command == "convert":
@@ -387,8 +364,7 @@ def cli(opts):
     return jobs.run(rows, opts, cfg, fetch_one, safe_call)
 
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="PaperFetch | 检索并下载开放或获授权的文献全文")
     parser.add_argument("--version", action="version", version=f"PaperFetch {VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -410,13 +386,21 @@ def main():
     d.add_argument("--format", choices=FORMATS, default="auto")
     d.add_argument("--refresh", action="store_true", help="跳过已有副本，校验通过后替换")
     d.add_argument("--reading-pdf", action="store_true", help="保留原 PDF；仅获得 Elsevier XML 时转为图文阅读版")
+    supplements.arguments(d)
+    summary = sub.add_parser("summarize-supplement", help="仅在本机统计附件结构，不输出原始数据")
+    summary.add_argument("path", metavar="FILE")
     c = sub.add_parser("convert", help="将本地 Elsevier XML 转为插图随文的 PDF 阅读版")
     c.add_argument("ids", metavar="XML", nargs="+")
     c.add_argument("--progress", action="store_true", help="向 stderr 输出逐条 JSON 进度")
     c.add_argument("--output-dir", help="输出目录，默认与 XML 同目录")
     c.add_argument("--offline", action="store_true", help="只用同名 .images 目录中已有的原图，不请求 API")
     c.add_argument("--overwrite", action="store_true", help="校验成功后替换同名阅读版，不修改原文")
-    result = safe_call(cli, parser.parse_args())
+    return parser.parse_args(argv)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    result = safe_call(cli, parse_args())
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["ok"] else 1
 

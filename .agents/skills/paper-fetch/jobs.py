@@ -137,6 +137,8 @@ class Checkpoint:
     def __init__(self, rows, cfg, opts):
         key = [rows, opts.source, opts.format, getattr(opts, "reading_pdf", False),
                getattr(opts, "name_style", "id")]
+        if getattr(opts, "supplements", False):
+            key.append("supplements")
         identity = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:24]
         directory = Path(cfg["output"])
         directory.mkdir(parents=True, exist_ok=True)

@@ -14,8 +14,8 @@ import vault
 PDF = b"%PDF-1.6\n" + b"0" * 1200 + b"\n%%EOF\n"
 XML = (b'<full-text-retrieval-response xmlns:x="http://example.org"><originalText>'
        b"<x:doc><x:body>" + b"paper text " * 40 + b"</x:body></x:doc></originalText></full-text-retrieval-response>")
-WILEY = "10.1002/smll.75362"
-ELS = "10.1016/j.foodchem.2024.139772"
+WILEY = "10.1002/example.article"
+ELS = "10.1016/example.article"
 
 
 class TestFetch(unittest.TestCase):
@@ -53,9 +53,9 @@ class TestFetch(unittest.TestCase):
                 vault.validate(row)
 
     def test_identifiers(self):
-        self.assertEqual(paper.normalize("https://doi.org/10.1002%2Fsmll.75362?x=y"), WILEY)
-        self.assertEqual(paper.normalize("10.48550/arXiv.1706.03762"), "arXiv:1706.03762")
-        self.assertEqual(paper.normalize("pmc10740037"), "PMC10740037")
+        self.assertEqual(paper.normalize("https://doi.org/10.1002%2Fexample.article?x=y"), WILEY)
+        self.assertEqual(paper.normalize("10.48550/arXiv.9912.99999"), "arXiv:9912.99999")
+        self.assertEqual(paper.normalize("pmc999999999999"), "PMC999999999999")
         for value in ("10.1016/../file", "10.1002/abc\nx", "10.1002/", "https://bad.example/10.1002/a"):
             with self.assertRaises(net.Failure):
                 paper.normalize(value)
@@ -126,7 +126,7 @@ class TestFetch(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(paper.Fetch(WILEY, self.cfg, "wiley").run()["cached"])
         self.assertEqual(get.call_count, 1)
-        self.assertTrue(get.call_args.args[0].endswith("10.1002%2Fsmll.75362"))
+        self.assertTrue(get.call_args.args[0].endswith("10.1002%2Fexample.article"))
         self.assertEqual(get.call_args.kwargs["headers"], {"Wiley-TDM-Client-Token": self.cfg["wiley"]})
         get.return_value = b"<html>login</html>"
         self.assertFalse(paper.Fetch(WILEY, self.cfg, "wiley", refresh=True).run()["ok"])

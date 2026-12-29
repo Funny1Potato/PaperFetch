@@ -75,6 +75,60 @@ py -3 -B -X utf8 $pf download --input-file papers.csv --source oa --format pdf -
 
 进度文件只记录队列标识和各行尝试次数，不保存密钥、全文或其他路径。改动清单、来源、格式或命名选项会使用不同进度文件。`index` 从 1 开始，指数据行序号，不含表头、注释和空白行。`invalid_checkpoint` 时请保留并移走异常进度文件，或改用新目录。`checkpoint_io` 时检查目录是否可写。若命名副本导出失败，`download` 中可能仍有已保存的结果。
 
+## 只处理补充材料，不重下正文
+
+从 v0.2.0 起，可以单独处理附件，不改变原有下载和阅读版流程。可直接告诉 Agent：
+
+> 先离线列出我指定的 XML 中的补充材料，按文件名、编号、类型和预计大小显示。确认后只补缺失文件，保留原件，遇 429 停下。不要上传任何论文或数据。
+
+```powershell
+$xml = Read-Host "输入本机 XML 的路径"
+py -3 -B -X utf8 $pf download $xml --list-supplements
+py -3 -B -X utf8 $pf download $xml --supplements
+# 仅取指定编号；先确认该编号在清单中
+py -3 -B -X utf8 $pf download $xml --supplements --ref mmc2
+# papers.txt 每行一个 XML 路径、DOI 或 PMCID（相对路径基于当前目录）
+py -3 -B -X utf8 $pf download --input-file papers.txt --supplements --resume --progress
+```
+
+- `--list-supplements` 仅读本地 XML、清单、回执和已有文件，不联网、不写进度。`--supplements` 不请求正文 PDF 或 XML。两者互斥，都不要加 `--format pdf/xml`、`--reading-pdf`、`--refresh` 或引文命名。只读枚举每次最多 20 篇，不加 `--resume`。
+- 直接指定 `.xml` / `.nxml` 时默认保存在 XML 旁；给编号时在已配置的目录查找该编号的标准缓存。`--output-dir` 可指定本次目录（用编号时也从这里查缓存）。多个来源同时有 XML 时，优先匹配出版商；需要特定版本请直接指定 XML 或 `--source`。
+- **Elsevier**：按 `e-component` 和对象记录识别全部可核实的 `mmcN`，不把正文图、缩略图、作者稿列为独立附件。只有 DOI 或 PDF、或部分记录缺文件名时，下载模式可通过[对象接口](https://dev.elsevier.com/documentation/ObjectRetrievalAPI.wadl)获取[附件元数据](https://dev.elsevier.com/sd_object_retrieval_views.html)及文件；需相应 Key 和授权，可能消耗对象接口额度。
+- **PMC**：仅取 [PMC OA](https://pmc-oa-opendata.s3.amazonaws.com/README.txt) 已核验版本中与 JATS 附件路径匹配的媒体，不把所有图片视为附件。无 XML 时可用 `download $id --source pmc --supplements --pmc-file $relative` 指定已知文件的相对路径。多版本不猜最新版；无明确版本时最多对照最近 8 个版本的元数据和本地文件校验值，无法核实则停止。
+- **Wiley**：已有 WileyML 或 JATS 可指定 `--source wiley`。只有 PDF 时，提供官网列出的文件名和可选的同 DOI 官方附件直链。正文 TDM Token 不会传给附件站。没有直链时只登记入口，不猜测链接；403 后不自动重试或绕过登录。
+
+```powershell
+$id = Read-Host "输入 Wiley DOI"
+$name = Read-Host "输入官方附件文件名（含扩展名）"
+$link = Read-Host "输入同篇 Wiley 官方附件链接（不带任何登录凭据）"
+py -3 -B -X utf8 $pf download $id --source wiley --supplements --wiley-file $name --wiley-url $link
+# 无直链时去掉 --wiley-url 和 $link。自行通过官方渠道取得同名原件后：
+$original = Read-Host "输入本机附件路径，保留官方文件名"
+py -3 -B -X utf8 $pf download $id --source wiley --import-supplement $original
+```
+
+如果是从 XML 枚举的，请用同一 XML 代替 `$id` 进行导入。导入不联网，只复制经校验的原件，不移动或修改文件；`status: imported` 表示由用户提供，不能证明在线权限。重名时用 `--ref` 指定唯一编号。
+
+### 如何看结果与重试
+
+- 正文见 `results[].article`；附件见 `results[].supplements[]`。`listed` 指完成枚举，`no_candidates` 不是不存在的证明。`partial` 表示部分成功；`discovered_not_downloaded` 表示发现了但未取得，查看 `code`、`entry` 和 `warnings`。`inventory_incomplete` 提醒可能有未解析条目，不能据此断言已收齐。
+- 每篇最多 200 项、单文件 96 MiB。每个已尝试附件独立记录来源、编号、DOI/PMCID、文件名、MIME、预计和实际字节数、UTC 时间、SHA-256、保存路径和校验状态，未知为 `null`。保留 `*.supplements/` 中的文件和 `.paperfetch.json` 回执；它们不加密。用同一命令按**整个附件**续传，复核通过的跳过，损坏或重名文件不覆盖。`--resume` 用于长清单，进度与正文分开。429 立即停止，`attachment_not_attempted` 和顶层 `not_attempted` 分别统计篇内剩余附件和未处理文章。
+- 校验常见 Office、PDF、ZIP、CSV/TSV/TXT、部分图片和音视频；不把错误网页当 Office 文件，不执行宏、不展开到磁盘。结构校验不是查毒或内容真实性鉴定。独立的 `.xml` 附件和其他不支持的格式只列出、不保存，回执标记 `unsupported_format`。作为清单输入的正文 XML 不受影响。
+
+### 可选：只统计本地结构
+
+```powershell
+$table = Read-Host "输入原始 XLSX、UTF-8 CSV 或 TSV 的本机路径"
+py -3 -B -X utf8 $pf summarize-supplement $table
+```
+
+仅本机读取，不输出表名、列名、单元格原值、化合物名称或原始文件路径。单文件限 8 MiB、32 张表、总计 25 万格。
+
+- `rows` 含标题和表头；`header_rows` 是在前 6 行内推断的非数据行数，支持 XLSX 合并表头。下方各项按 `rows − header_rows` 统计，列号从 1 开始。
+- 数据区区分可解析数值、空白、缺测标记（如 NA、ND）与未解析项。公式不计算，形如「均值 ± 误差」的文本不拆成两个数；两者都计入未解析项。空白或未解析不等于缺测。
+- `column_hints` 每列只分一类：原始测量线索 `raw_measurement`、组均值 `group_mean`、化合物清单 `compound_list`、标识 `identifier`、统计量 `statistic`、样本测量线索 `sample_measurement` 或未知 `unknown`。样本测量列可能经过处理，不能当作原始数据。
+- `duplicate_header_hints` 提示同一上层分组的重名列。`numbered_group_hints` 提示编号连续且长度一致的系列，例如 A1、A2 与 B1、B2；单靠编号不能判定重复。`replicate_hints` 要求明确的重复标记、单位标注一致且每列有数值支持，仍不能据此推断独立性或样本量。
+
 ## 与 Zotero 配合（可选）
 
 PaperFetch 本身不读写文献库。先核对 DOI 和版本，再将下载的 PDF 拖到 Zotero 的对应条目上。若 Agent 另有可写附件的 Zotero 工具，可按以下方式提出要求：

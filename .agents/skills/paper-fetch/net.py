@@ -7,9 +7,9 @@ from urllib.parse import urljoin, urlsplit
 
 import vault
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MAX_FILE = 96 * 1024 * 1024
-API_HOSTS = {"api.elsevier.com", "api.wiley.com", "api.unpaywall.org", "api.openalex.org",
+API_HOSTS = {"api.elsevier.com", "api.wiley.com", "onlinelibrary.wiley.com", "api.unpaywall.org", "api.openalex.org",
              "content.openalex.org", "www.ebi.ac.uk", "pmc-oa-opendata.s3.amazonaws.com", "api.crossref.org"}
 # Unpaywall links are data, NOT arbitrary fetch instructions. Restrict to known archives.
 ARCHIVES = ("arxiv.org", "zenodo.org", "osf.io", "hal.science", "europepmc.org",
@@ -18,6 +18,7 @@ ARCHIVES = ("arxiv.org", "zenodo.org", "osf.io", "hal.science", "europepmc.org",
             "escholarship.org", "dspace.mit.edu", "pure.mpg.de", "core.ac.uk")
 CDN = ("amazonaws.com", "cloudfront.net", "r2.cloudflarestorage.com", "r2.dev", "silverchair-cdn.com")
 REDIRECTS = {"api.wiley.com": ("wiley.com", "wiley-vch.de") + CDN,
+             "onlinelibrary.wiley.com": ("wiley.com", "wiley-vch.de"),
              "api.elsevier.com": ("elsevier.com", "sciencedirect.com", "sciencedirectassets.com") + CDN,
              "content.openalex.org": ("openalex.org",) + CDN,
              "journals.plos.org": ("plos.org",) + CDN}
@@ -54,7 +55,8 @@ def archive_link(url):
 def _pace(host):
     # Share one timestamp per origin across GUI and agent processes.
     import msvcrt
-    seconds = {"api.wiley.com": 10.2, "api.elsevier.com": 1.0, "api.crossref.org": 1.1,
+    seconds = {"api.wiley.com": 10.2, "onlinelibrary.wiley.com": 10.2,
+               "api.elsevier.com": 1.0, "api.crossref.org": 1.1,
                "arxiv.org": 3.1, "www.ebi.ac.uk": 0.4}.get(host, 0.25)
     folder = vault.user_dir() / "pace"
     folder.mkdir(parents=True, exist_ok=True)
@@ -94,8 +96,9 @@ def _http_error(host, status):
     return Failure(f"http_{status}", hint)
 
 
-def get(url, *, headers=None, accept="*/*", limit=MAX_FILE):
-    origin, _ = _target(url)
+def get(url, *, headers=None, accept="*/*", limit=MAX_FILE, supplement=False):
+    origin, initial_path = _target(url)
+    object_request = origin == "api.elsevier.com" and initial_path.startswith("/content/object/")
     if origin not in API_HOSTS and origin != "journals.plos.org" and not archive_link(url):
         raise Failure("unsupported_host", "不在受支持的来源内。")
     allowed = {"api.elsevier.com": {"X-ELS-APIKey", "X-ELS-Insttoken"},
@@ -109,6 +112,11 @@ def get(url, *, headers=None, accept="*/*", limit=MAX_FILE):
             host, path = _target(url)
             if hop and host != origin and not _in(host, targets):
                 raise Failure("blocked_redirect", "跳转超出来源许可列表，已停止。")
+            if hop and (supplement or object_request) and (
+                    (host == "api.elsevier.com" and not path.startswith("/content/object/"))
+                    or host in ("api.wiley.com", "pmc-oa-opendata.s3.amazonaws.com")
+                    or "/doi/pdf/" in path or "/doi/epdf/" in path):
+                raise Failure("blocked_redirect", "附件请求跳转至非附件路径，已停止。")
             request_headers = {"User-Agent": f"PaperFetch/{VERSION} (research full-text client)",
                                "Accept": accept, "Accept-Encoding": "identity"}
             if not hop and headers:
@@ -122,6 +130,10 @@ def get(url, *, headers=None, accept="*/*", limit=MAX_FILE):
                     continue
                 if r.status != 200:
                     raise _http_error(host, r.status)
+                if supplement:
+                    mime = (r.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    if mime in {"text/html", "text/xml", "application/xml", "application/json"} or mime.endswith(("+xml", "+json")):
+                        raise Failure("error_response", "附件端点返回网页或错误消息，未保存。")
                 if r.length is not None and r.length > limit:
                     raise Failure("too_large", "响应超出大小上限。")
                 expected = r.length

@@ -214,9 +214,9 @@ class Panel:
         self.select.pack(side="left", ipady=p(4))
         self.start_btn = self.button(row, "开始下载", self.start, "primary")
         self.start_btn.pack(side="right")
-        self.button(row, "填入开放示例", self.example, "link").pack(side="right", padx=p(14))
+        self.button(row, "清空编号", lambda: self.identifier.delete(0, "end"), "link").pack(side="right", padx=p(14))
         self.report = self.report_box(page, "下载结果", "只显示来源、保存位置和诊断，不显示凭据。")
-        self.display("可先用开放示例检查下载链路。\n\n验证 Wiley 时请选择 Wiley，并输入学校已订阅的 DOI。\n验证 Elsevier 时如无 PDF 权限，将尝试获取全文 XML。")
+        self.display("请输入自己的论文编号。测试开放论文时，选择「仅开放获取」。\n\n验证 Wiley 时请选择 Wiley，并输入学校已订阅的 DOI。\n验证 Elsevier 时如无 PDF 权限，将尝试获取全文 XML。")
         foot = tk.Frame(page, bg=BG)
         foot.pack(side="bottom", fill="x")
         self.open_download = self.result_button(foot, lambda: self.open_file(self.download_path))
@@ -304,11 +304,6 @@ class Panel:
             os.startfile(str(path))
         except OSError:
             messagebox.showerror("打开失败", "请确认结果文件仍在本机，并已设置对应的默认应用。", parent=self.root)
-
-    def example(self):
-        self.identifier.delete(0, "end")
-        self.identifier.insert(0, "10.1016/j.fochx.2023.101007")
-        self.select.current(1)
 
     def open_folder(self):
         folder = Path(self.status["output"])
