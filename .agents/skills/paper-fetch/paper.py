@@ -12,12 +12,14 @@ from urllib.parse import quote, urlencode
 import jobs
 import net
 import pmc
+import publishers
 import supplements
 import vault
 from discovery import normalize, search
 from net import VERSION, Failure
 
-SOURCES = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex")
+SOURCES = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex",
+           *publishers.SOURCES)
 FORMATS = ("auto", "pdf", "xml")
 RIGHTS = "机构授权内容仅限许可用途。不得默认传给外部模型或转发；按协议管理保存期限。"
 
@@ -105,7 +107,9 @@ def routes(identifier, source):
         return ["arxiv"]
     if identifier.startswith("PMC"):
         return ["pmc"]
-    selected = ["pmc"]
+    # Try a verified publisher PDF before a slower DOI-to-PMC lookup.
+    direct = publishers.source_for(identifier)
+    selected = [direct, "pmc"] if direct else ["pmc"]
     if identifier.lower().startswith("10.1371/journal."):
         selected.append("plos")
     selected.extend(["unpaywall", "openalex"])
@@ -184,6 +188,8 @@ class Fetch:
             return net.get(base + "." + fmt), rec.get("license_code")
         if not self.id.startswith("10."):
             raise Failure("wrong_id", "此来源需要 DOI。")
+        if src in publishers.SOURCES:
+            return publishers.pdf(src, self.id)
         doi = quote(self.id, safe="/")
         if src == "plos":
             match = re.fullmatch(r"10\.1371/journal\.([a-z]+)\.\d+", self.id.lower())

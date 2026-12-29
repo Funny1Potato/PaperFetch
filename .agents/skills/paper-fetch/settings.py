@@ -24,7 +24,8 @@ FIELDS = {
 }
 OPTIONS = {"自动选择 · 优先开放 PDF": "auto", "仅开放获取": "oa", "Elsevier · PDF / XML": "elsevier",
            "Wiley · TDM PDF": "wiley", "PubMed Central": "pmc", "OpenAlex · 计量": "openalex",
-           "Unpaywall · 开放仓储": "unpaywall", "arXiv": "arxiv", "PLOS": "plos"}
+           "Unpaywall · 开放仓储": "unpaywall", "arXiv": "arxiv", "PLOS": "plos",
+           "Frontiers": "frontiers", "MDPI": "mdpi", "APS · 开放 PDF": "aps", "eLife · 开放 PDF": "elife"}
 
 
 def merge_changes(current, edits, removals, output):
@@ -158,7 +159,7 @@ class Panel:
         org = self.card(page, "机构全文", "需学校订阅及 API 权限；Insttoken 仅在机构另行提供时填写。")
         for key in ("elsevier", "insttoken", "wiley"):
             self.field(org, key)
-        public = self.card(page, "开放获取", "PMC、arXiv、PLOS 免密钥。填写 OpenAlex 后会使用账户额度。")
+        public = self.card(page, "开放获取", "PMC、Frontiers、MDPI 等免密钥。填写 OpenAlex 后会使用账户额度。")
         self.field(public, "unpaywall")
         self.field(public, "openalex")
         folder = self.card(page, "下载目录", "只保存到本机，不自动上传全文。")
@@ -204,7 +205,7 @@ class Panel:
     def test_page(self, page):
         p = self.p
         card = self.card(page, "测试文献", "只使用已保存的设置。选定出版商可单独验证机构授权。")
-        self.label(card, "DOI、doi.org 链接、PMCID 或 arXiv 编号", 13, color=SUB).pack(anchor="w", pady=(p(6), p(4)))
+        self.label(card, "DOI、支持的文章链接、PMCID 或 arXiv 编号", 13, color=SUB).pack(anchor="w", pady=(p(6), p(4)))
         self.identifier = self.entry(card)
         self.identifier.pack(fill="x", pady=(0, p(10)))
         row = tk.Frame(card, bg=CARD)

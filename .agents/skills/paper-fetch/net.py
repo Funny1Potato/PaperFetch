@@ -7,17 +7,20 @@ from urllib.parse import urljoin, urlsplit
 
 import vault
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_FILE = 96 * 1024 * 1024
 API_HOSTS = {"api.elsevier.com", "api.wiley.com", "onlinelibrary.wiley.com", "api.unpaywall.org", "api.openalex.org",
              "content.openalex.org", "www.ebi.ac.uk", "pmc-oa-opendata.s3.amazonaws.com", "api.crossref.org"}
+PUBLISHERS = {"www.frontiersin.org": ("frontiersin.org",), "www.mdpi.com": ("mdpi-res.com",),
+              "harvest.aps.org": (), "cdn.elifesciences.org": ()}
+API_HOSTS.update(PUBLISHERS)
 # Unpaywall links are data, NOT arbitrary fetch instructions. Restrict to known archives.
 ARCHIVES = ("arxiv.org", "zenodo.org", "osf.io", "hal.science", "europepmc.org",
             "ebi.ac.uk", "biorxiv.org", "medrxiv.org", "figshare.com", "doaj.org",
             "repository.cam.ac.uk", "eprints.whiterose.ac.uk", "ora.ox.ac.uk",
             "escholarship.org", "dspace.mit.edu", "pure.mpg.de", "core.ac.uk")
 CDN = ("amazonaws.com", "cloudfront.net", "r2.cloudflarestorage.com", "r2.dev", "silverchair-cdn.com")
-REDIRECTS = {"api.wiley.com": ("wiley.com", "wiley-vch.de") + CDN,
+REDIRECTS = {**PUBLISHERS, "api.wiley.com": ("wiley.com", "wiley-vch.de") + CDN,
              "onlinelibrary.wiley.com": ("wiley.com", "wiley-vch.de"),
              "api.elsevier.com": ("elsevier.com", "sciencedirect.com", "sciencedirectassets.com") + CDN,
              "content.openalex.org": ("openalex.org",) + CDN,
@@ -57,7 +60,7 @@ def _pace(host):
     import msvcrt
     seconds = {"api.wiley.com": 10.2, "onlinelibrary.wiley.com": 10.2,
                "api.elsevier.com": 1.0, "api.crossref.org": 1.1,
-               "arxiv.org": 3.1, "www.ebi.ac.uk": 0.4}.get(host, 0.25)
+               "arxiv.org": 3.1, "www.ebi.ac.uk": 0.4}.get(host, 1.1 if host in PUBLISHERS else 0.25)
     folder = vault.user_dir() / "pace"
     folder.mkdir(parents=True, exist_ok=True)
     # Never derive local path components from arbitrary repository subdomains.
@@ -112,6 +115,8 @@ def get(url, *, headers=None, accept="*/*", limit=MAX_FILE, supplement=False):
             host, path = _target(url)
             if hop and host != origin and not _in(host, targets):
                 raise Failure("blocked_redirect", "跳转超出来源许可列表，已停止。")
+            if hop and origin in PUBLISHERS:
+                _pace(origin)
             if hop and (supplement or object_request) and (
                     (host == "api.elsevier.com" and not path.startswith("/content/object/"))
                     or host in ("api.wiley.com", "pmc-oa-opendata.s3.amazonaws.com")
@@ -154,9 +159,9 @@ def get(url, *, headers=None, accept="*/*", limit=MAX_FILE, supplement=False):
         raise Failure("network", "网络连接或响应异常，请检查网络后重试。") from None
 
 
-def metadata(url):
+def metadata(url, *, accept="application/json"):
     try:
-        obj = json.loads(get(url, accept="application/json", limit=4 * 1024 * 1024))
+        obj = json.loads(get(url, accept=accept, limit=4 * 1024 * 1024))
         if isinstance(obj, dict):
             return obj
     except (ValueError, RecursionError):

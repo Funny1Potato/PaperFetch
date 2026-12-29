@@ -22,7 +22,22 @@ py -3 -B -X utf8 $pf download $id --source oa --format pdf --output-dir papers
 - Pass a DOI, PMCID or arXiv identifier. DOI resolver links, Wiley Online Library `/doi/` links (including `full`, `abs`, `pdf`, `epdf`), and arXiv `/abs/` or `/pdf/` links are parsed locally. The pasted page is never fetched. Remove trailing citation punctuation; if it is part of the DOI, explicitly use `doi:10.…` rather than a URL.
 - `search` uses Crossref or `--db europepmc` (1–20 results). Check `warnings` for incomplete records. Verify the title, year and version before selecting an identifier.
 - `download` checks the requested caches first. For fresh requests, `--source auto` tries open PDFs, then a matching publisher API for recognized DOI prefixes, then supported full-text XML. Use `--format pdf` or `--format xml` to disallow the other format. `--refresh` fetches again and replaces the corresponding cached file only after validation.
-- `--source oa` excludes publisher subscription APIs. Narrow down further with `pmc`, `plos`, `arxiv`, `unpaywall` or `openalex`. Some services require credentials or may be metered. A public preprint is not necessarily the final journal article.
+- `--source oa` excludes publisher subscription APIs. Use `pmc`, `plos`, `arxiv`, `unpaywall`, `openalex` or one of the sources below to restrict the search. Some services require credentials or may be metered. A public preprint is not necessarily the final journal article.
+
+## Additional full-text sources
+
+In v0.3.0, `auto` and `oa` check local caches first. For matching DOIs, they then try the publisher directly before other open sources. No new keys are required. HTTP 429 stops the batch.
+
+| Source | Output | Conditions |
+| --- | --- | --- |
+| [Frontiers](https://www.frontiersin.org/open-access-agreements/faq-institutions) `frontiers` | PDF | Standard Frontiers journal DOIs. |
+| [MDPI](https://www.mdpi.com/openaccess) `mdpi` | PDF | Supply a DOI. Verify the open license and canonical MDPI article path. |
+| [APS Harvest](https://harvest.aps.org/docs/harvest-api) `aps` | PDF | Matching DOI and explicit Creative Commons flag. No accepted-manuscript substitution. |
+| [eLife](https://elifesciences.org/inside-elife/6933fe8e/resources-for-developers) `elife` | PDF | A unique registered version of record, not a guessed version or preprint. |
+
+MDPI and eLife send the DOI to [Crossref](https://www.crossref.org/documentation/retrieve-metadata/text-and-data-mining/) to check for an active CC BY, CC BY-SA or CC0 license for the version of record. eLife also requires a unique, matching text-mining PDF link. `no_oa_license` and `no_tdm_pdf` indicate insufficient registry evidence, not necessarily a paywall.
+
+Selected Frontiers, eLife and APS (`link.aps.org`) links are parsed locally. For MDPI, supply a DOI. These four sources download article PDFs only, not supplements. To check one publisher, for example, run `py -3 -B -X utf8 $pf download $id --source mdpi --format pdf` with an MDPI DOI.
 
 ## Configure a service only if you need it
 

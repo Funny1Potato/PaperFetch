@@ -7,7 +7,7 @@
 Give your agent a title, a paper link or a list of DOIs. PaperFetch looks for open copies first and can use your institution’s authorized Elsevier and Wiley APIs to save full text locally.
 
 - **Search** by title or keyword, or supply a DOI, PMCID, arXiv ID or supported article link.
-- **Download** from PMC, arXiv, PLOS, Unpaywall, OpenAlex, Elsevier and Wiley.
+- **Download** open PDFs from Frontiers, MDPI, APS and eLife in v0.3.0. The DOI selects the source automatically. No new keys required.
 - **Handle supplements**: list from local XML, resume or import files separately, and optionally summarize table structure offline.
 - **Create reading PDFs** from structured Elsevier full-text XML, placing original figures near the paragraphs that discuss them.
 - **Process lists** from TXT or CSV, resume by paper, reuse cached files and name copies from citation metadata.
@@ -72,7 +72,7 @@ Start a new agent session and ask:
 
 ## 🔑 Configure API keys
 
-**You can download open papers from PMC, arXiv and PLOS without keys.** For other sources, double-click `文献下载设置.cmd` in the original extracted folder, or ask your agent:
+**Most open routes need no keys.** To configure an optional service, double-click `文献下载设置.cmd` in the original extracted folder, or ask your agent:
 
 > Open the PaperFetch settings window for me.
 
@@ -84,7 +84,7 @@ Under **密钥与目录** (Keys and folder), fill in only what you need and clic
 | Wiley | TDM token | [Get a token](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) |
 | OpenAlex | API key | [Get a key](https://openalex.org/settings/api) |
 | Unpaywall | Contact email | [API information](https://unpaywall.org/products/api) |
-| PMC, arXiv, PLOS | None | — |
+| PMC, arXiv, PLOS, Frontiers, MDPI, APS, eLife | None | [Sources](GUIDE.en.md#additional-full-text-sources) |
 
 Elsevier and Wiley require the relevant institutional permissions and network access. Campus browser access alone does not guarantee API access. Some OpenAlex requests use account credits.
 

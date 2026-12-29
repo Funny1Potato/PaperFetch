@@ -1,7 +1,7 @@
 ---
 name: paper-fetch
 description: >-
-  检索并下载授权或开放论文，枚举、续传或本地导入独立补充材料，统计附件表格结构，或把 Elsevier XML 转为随文图表 PDF 阅读版。支持 DOI、PMCID、arXiv、Wiley 链接、题名、关键词和批量清单。
+  检索并下载授权或开放论文，枚举、续传或本地导入独立补充材料，统计附件表格结构，或把 Elsevier XML 转为随文图表 PDF 阅读版。支持 DOI、PMCID、arXiv、出版商文章链接、题名、关键词和批量清单。
   Search and download authorized or open papers and supplements on Windows; convert Elsevier XML to illustrated reading PDFs.
 ---
 
@@ -35,7 +35,10 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source wi
 python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source elsevier
 ```
 
-来源参数：`auto | oa | pmc | arxiv | plos | unpaywall | openalex | elsevier | wiley`。格式：`auto | pdf | xml`。默认目录为工作区下的「文献下载」，以 `status` 实际输出为准。
+来源参数：`auto | oa | pmc | arxiv | plos | unpaywall | openalex | frontiers | mdpi | aps | elife | elsevier | wiley`。格式：`auto | pdf | xml`。默认目录为工作区下的「文献下载」，以 `status` 实际输出为准。
+
+- `frontiers`、`mdpi`、`aps`、`elife` 只取开放 PDF，无需新增密钥。`auto`、`oa` 先查缓存，未命中时按 DOI 优先尝试匹配的出版商，再查其他开放来源。只测某一来源时请明确指定 `--source`。
+- MDPI 和 eLife 需向 Crossref 查询 DOI。缺少原刊开放许可或符合条件的链接不代表文章不存在。四个新渠道不提供独立附件。
 
 ## 独立补充材料（不重取正文）
 
@@ -66,5 +69,5 @@ python -B -X utf8 .agents/skills/paper-fetch/paper.py download "$ID" --source el
 - 仅处理用户指定的 UTF-8 TXT（一行一个编号）或 CSV（一个 id / doi / pmcid / arxiv 列）。例：`paper.py download --input-file papers.csv --source oa --format pdf --output-dir papers --resume --progress`。不要将整个清单拼到 shell。
 - 1 MiB、500 条以内，超过 20 条必须加 `--resume`；不与 `--refresh` 合用。保留 `queue-*.paperfetch.json`，`stopped: batch_limit` 时可按用户范围分批继续同一命令；先跑未处理项再重试失败项，不循环重试。`--progress` 为 stderr 逐行 JSON，最终 stdout 按原序返回。
 - 用户需要书目命名时，CSV 可带 `year,author,journal,title`，加 `--name-style citation` 另存到 `named/`，以 `named_path` 为准；`path` 仍是原缓存。不要臆造元数据。
-- 可直接传 DOI、Wiley Online Library 或 arXiv 的受支持链接。`invalid_id` 涉及末尾标点时核对用户意图，只有确认属于编号时才加 `doi:` 原样保留。
+- 可直接传 DOI、PMCID、arXiv 编号，或 Wiley、Frontiers、eLife、APS（link.aps.org）和 arXiv 的受支持链接；MDPI 请用 DOI。`invalid_id` 涉及末尾标点时核对用户意图，只有确认属于编号时才加 `doi:` 原样保留。
 - 仅在用户明确要求且有相应工具时另行处理 Zotero。先核对目标条目、已有附件和许可，按宿主审批流程挂接，不把校验文件当作论文。

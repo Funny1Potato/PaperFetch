@@ -9,7 +9,7 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 ARXIV = re.compile(r"(?:[0-9]{4}[.][0-9]{4,5}|[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*/[0-9]{7})"
                    r"(?:v[1-9][0-9]*)?", re.I | re.ASCII)
 _WILEY = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])*onlinelibrary[.]wiley[.]com")
-_INVALID = "请核对编号和末尾标点，输入完整 DOI、PMCID、arXiv 编号或受支持的 DOI、Wiley、arXiv 链接。"
+_INVALID = "请核对编号和末尾标点，输入完整 DOI、PMCID、arXiv 编号或受支持的文章链接。"
 
 
 def _arxiv(value):
@@ -47,6 +47,14 @@ def _url_identifier(text):
 
     if host in ("doi.org", "dx.doi.org", "www.doi.org"):
         return _doi(path.removeprefix("/"))
+    if host == "www.frontiersin.org":
+        match = re.fullmatch(r"/(?:journals/[a-z0-9-]+/)?articles/(10[.]3389/[^/]+)/(?:full|pdf)", path)
+        if match:
+            return _doi(match[1])
+    if host == "elifesciences.org" and (match := re.fullmatch(r"/articles/([0-9]+)/?", path)):
+        return _doi("10.7554/eLife." + match[1])
+    if host == "link.aps.org" and (match := re.fullmatch(r"/(?:doi|pdf)/(10[.]1103/[^/]+)", path)):
+        return _doi(match[1])
     if _WILEY.fullmatch(host):
         match = re.fullmatch(r"/doi/(?:(?:full|abs|pdf|epdf)/)?(.+)", path)
         if match:

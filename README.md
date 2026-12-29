@@ -7,7 +7,7 @@
 把论文题名、链接或 DOI 清单交给 Agent，让它优先查找开放全文，也可以通过学校已授权的 Elsevier 和 Wiley 接口下载论文，保存到本机。
 
 - **文献检索**：按题名或关键词查找论文，支持 DOI、PMCID、arXiv 编号和常见论文链接。
-- **全文下载**：支持 PMC、arXiv、PLOS、Unpaywall、OpenAlex、Elsevier 和 Wiley。
+- **全文下载**：v0.3.0 新增 Frontiers、MDPI、APS 和 eLife 开放 PDF。提供 DOI 即可自动匹配，无需新密钥。
 - **独立补充材料**：先从本地 XML 列清单，再按文件续传或导入；可在本机统计表格结构，不重下正文。
 - **XML 转 PDF**：如果 Elsevier 只提供结构化全文 XML，可获取原图并生成阅读版 PDF，插图放在对应段落旁边。
 - **批量处理**：导入 TXT 或 CSV 清单，按篇续传，复用已有文件，按书目信息命名。
@@ -71,7 +71,7 @@ python -m pip install -r requirements-reading.txt
 
 ## 🔑 配置 API Key
 
-**只用 PMC、arXiv 或 PLOS 下载开放论文，不需要配置密钥。** 需要其他来源时，双击原始解压目录中的 `文献下载设置.cmd`，或者告诉 Agent：
+**下载开放论文通常不用配置密钥。** 需要使用下列密钥或邮箱时，双击原始解压目录中的 `文献下载设置.cmd`，或者告诉 Agent：
 
 > 请帮我打开 PaperFetch 的密钥配置窗口。
 
@@ -83,7 +83,7 @@ python -m pip install -r requirements-reading.txt
 | Wiley | TDM Token | [申请令牌](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) |
 | OpenAlex | API Key | [申请密钥](https://openalex.org/settings/api) |
 | Unpaywall | 联系邮箱 | [API 说明](https://unpaywall.org/products/api) |
-| PMC、arXiv、PLOS | 无需配置 | — |
+| PMC、arXiv、PLOS、Frontiers、MDPI、APS、eLife | 无需配置 | [渠道说明](PaperFetch%20使用说明.md#新增全文渠道) |
 
 Elsevier 和 Wiley 还需要相应的机构授权及网络条件。校园网能打开论文，不代表 API 一定能取得全文。OpenAlex 部分请求会消耗账户额度。
 

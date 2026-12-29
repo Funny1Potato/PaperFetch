@@ -27,6 +27,28 @@ $pf = ".agents/skills/paper-fetch/paper.py"
 
 用过的密钥不会回填到文本框。留空表示保留已有值；需要删除时勾选对应「清除」再保存。清除 Elsevier Key 时请一并清除对应 Insttoken。**已保存不等于授权成功**。
 
+## 新增全文渠道
+
+v0.3.0 新增以下四个开放 PDF 来源，无需新密钥。提供 DOI 即可；`auto` 和 `oa` 先查本地缓存，未命中时优先尝试匹配的出版商，再按需查找其他开放版本。收到 429 则立即暂停。
+
+> 用 PaperFetch 下载这份 DOI 清单，只要开放 PDF。列出每篇的实际来源，标明哪些复用了本地文件。
+
+| 来源 | 格式 | 获取条件 |
+| --- | --- | --- |
+| [Frontiers](https://www.frontiersin.org/open-access-agreements/faq-institutions) `frontiers` | PDF | 支持标准 Frontiers 期刊文章 DOI。 |
+| [MDPI](https://www.mdpi.com/openaccess) `mdpi` | PDF | 用 DOI 核对开放许可和官网文章地址。不从网页路径反推 DOI。 |
+| [APS Harvest](https://harvest.aps.org/docs/harvest-api) `aps` | PDF | 核对 DOI 和 Creative Commons 标记，只取开放原刊版，不取作者稿。 |
+| [eLife](https://elifesciences.org/inside-elife/6933fe8e/resources-for-developers) `elife` | PDF | 只取 DOI 登记的唯一正式版 PDF，不猜版本号，不替换成预印本。 |
+
+MDPI 和 eLife 会向 [Crossref](https://www.crossref.org/documentation/retrieve-metadata/text-and-data-mining/) 查询 DOI，核对原刊版已生效的 CC BY、CC BY-SA 或 CC0 许可。eLife 还要求唯一、同篇且明确供文本挖掘的 PDF 链接。`no_oa_license` 或 `no_tdm_pdf` 表示登记信息不满足上述条件，不能据此判断论文是否付费或存在。
+
+也能在本地解析部分 Frontiers、eLife 和 APS（`link.aps.org`）文章链接；MDPI 请用 DOI。这四个渠道只下载正文，不新增补充材料接口。仅测试一个渠道时，指定 `--source`，例如：
+
+```powershell
+$id = Read-Host "粘贴 MDPI 论文的 DOI"
+py -3 -B -X utf8 $pf download $id --source mdpi --format pdf
+```
+
 ## 把 Elsevier XML 转为随文图表 PDF
 
 在图形界面打开「XML 转阅读版」，选择一份 XML 和可选的输出目录，点「开始转换」。默认只读本地原图；如需授权联网补图，先保存 Elsevier 配置，再取消离线勾选。也可以直接告诉 Agent：
