@@ -50,11 +50,12 @@ class TestPublisherRoutes(unittest.TestCase):
     def test_automatic_and_gui_routes(self):
         self.assertEqual(set(settings.OPTIONS.values()), set(paper.SOURCES))
         self.assertEqual(set(paper.publishers.SOURCES), {"frontiers", "mdpi", "aps", "elife"})
+        repositories = ["pmc", "unpaywall", "openalex", "semanticscholar", "core", "europepmc"]
         for mode in ("auto", "oa"):
             for doi, src in [(ELIFE, "elife"), (FRONT, "frontiers"), (MDPI, "mdpi"), (APS, "aps")]:
-                self.assertEqual(paper.routes(doi, mode), [src, "pmc", "unpaywall", "openalex"])
-        self.assertEqual(paper.routes("PMC123", "auto"), ["pmc"])
-        self.assertEqual(paper.routes("10.1234/demo", "oa"), ["pmc", "unpaywall", "openalex"])
+                self.assertEqual(paper.routes(doi, mode), [src, *repositories])
+        self.assertEqual(paper.routes("PMC123", "auto"), ["pmc", "europepmc"])
+        self.assertEqual(paper.routes("10.1234/demo", "oa"), repositories)
         self.assertEqual(paper.routes("arXiv:9912.99999", "auto"), ["arxiv"])
 
     def test_supported_pasted_urls_are_parsed_offline(self):

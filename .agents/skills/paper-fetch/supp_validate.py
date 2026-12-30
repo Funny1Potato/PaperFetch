@@ -51,6 +51,12 @@ SUPPORTED = frozenset(_MIMES) | frozenset(_ALIASES)
 _GENERIC = {"", "application/octet-stream", "binary/octet-stream", "application/binary"}
 
 
+def ambiguous_document(name):
+    """A repository dataset may also contain the main article. Require an SI marker."""
+    return name.lower().endswith((".pdf", ".doc", ".docx")) and not re.search(
+        r"(?:^|[ ._-])(?:supp(?:l|lement(?:ary|al)?)?|si|s[0-9]+)(?:[ ._0-9-]|$)", name, re.I)
+
+
 def _require(condition):
     if not condition:
         raise Failure("invalid_supplement", "附件格式与内容不符，或文件不完整。")

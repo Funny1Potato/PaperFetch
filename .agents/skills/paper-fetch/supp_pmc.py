@@ -32,6 +32,27 @@ def unique(values):
     return next(iter(values), None)
 
 
+def has_body(root):
+    """Require paragraphs under a single JATS body, not captions, abstracts or references."""
+    stack = root.findall("{*}body")
+    if len(stack) != 1 or "abstract" in root.get("article-type", "").lower():
+        return False
+    remaining = 120
+    while stack:
+        node = stack.pop()
+        kind = tag(node)
+        if kind == "p":
+            remaining -= len("".join(node.itertext()).strip())
+            if remaining <= 0:
+                return True
+        elif kind in {"body", "sec"}:
+            role = node.get("sec-type", "").lower()
+            heading = node.findtext("{*}title", "").strip().lower()
+            if "abstract" not in role and role != "references" and heading not in {"abstract", "references"}:
+                stack.extend(node)
+    return False
+
+
 def jats_identity(root):
     """Only article metadata is authoritative, never citations or supplementary object IDs."""
     metas = root.findall("./{*}front/{*}article-meta")

@@ -9,17 +9,23 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+import aggregators
+import editions
+import europepmc
 import jobs
 import net
 import pmc
 import publishers
 import supplements
 import vault
-from discovery import normalize, search
+from discovery import EPMC, normalize, search
 from net import VERSION, Failure
 
-SOURCES = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex",
-           *publishers.SOURCES)
+# Parse old source names for offline cache/import and actionable JSON errors.
+_KNOWN = ("auto", "oa", "elsevier", "wiley", "pmc", "arxiv", "plos", "unpaywall", "openalex",
+          *publishers.SOURCES, *aggregators.SOURCES, "europepmc", *editions.PROVIDERS, *supplements.REPOSITORIES)
+SOURCES = tuple(src for src in _KNOWN if src not in net.PAUSED)
+XML_ONLY = ("europepmc", *editions.PROVIDERS)
 FORMATS = ("auto", "pdf", "xml")
 RIGHTS = "机构授权内容仅限许可用途。不得默认传给外部模型或转发；按协议管理保存期限。"
 
@@ -62,7 +68,7 @@ def _require_elsevier_multipage(data):
         raise Failure("single_page_pdf", "Elsevier 仅返回单页，可能是首页预览，不作为完整论文保存。")
 
 
-def check_file(data, fmt, identifier=None, source=None):
+def check_file(data, fmt, identifier=None, source=None, *, record=None):
     if fmt == "pdf":
         if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-4096:] or len(data) < 1024:
             raise Failure("invalid_pdf", "响应不是完整的 PDF，可能是登录页、错误页或截断文件。")
@@ -70,6 +76,9 @@ def check_file(data, fmt, identifier=None, source=None):
             _require_elsevier_multipage(data)
         return
     root = pmc.parse_xml(data)
+    if source == "europepmc":
+        return europepmc.validate(root, identifier, record)
+
     def tag(node):
         return node.tag.rsplit("}", 1)[-1].lower()
 
@@ -106,13 +115,13 @@ def routes(identifier, source):
     if identifier.startswith("arXiv:"):
         return ["arxiv"]
     if identifier.startswith("PMC"):
-        return ["pmc"]
+        return ["pmc", "europepmc"]
     # Try a verified publisher PDF before a slower DOI-to-PMC lookup.
     direct = publishers.source_for(identifier)
     selected = [direct, "pmc"] if direct else ["pmc"]
     if identifier.lower().startswith("10.1371/journal."):
         selected.append("plos")
-    selected.extend(["unpaywall", "openalex"])
+    selected.extend(["unpaywall", "openalex", "semanticscholar", "core", "europepmc"])
     pub = publisher(identifier)
     if source == "auto" and pub:
         selected.append(pub)
@@ -148,15 +157,19 @@ def _openalex(identifier, key):
 
 class Fetch:
     def __init__(self, identifier, settings, source="auto", fmt="auto", refresh=False, *, reading_pdf=False):
+        if source in supplements.REPOSITORIES:
+            raise Failure("invalid_options", "数据仓储仅提供附件，请加 --discover-supplements 或 --supplements。")
         self.id = normalize(identifier)
         self.reading_pdf = reading_pdf
         self.cfg = settings
         self.dest = Path(settings["output"])
+        self.source = source
         self.sources = routes(self.id, source)
         self.formats = ["pdf", "xml"] if fmt == "auto" else [fmt]
         self.refresh = refresh
         self.attempts = []
         self.pmc = None
+        self.epmc = None
         self.excluded = set()
         label = re.sub(r"[^0-9a-z._-]+", "_", self.id.lower())[:90]
         self.stem = label + "_" + hashlib.sha256(self.id.lower().encode()).hexdigest()[:10]
@@ -164,14 +177,19 @@ class Fetch:
     def _path(self, src, fmt):
         return self.dest / f"{self.stem}_{src}.{fmt}"
 
-    def _receipt(self, src, fmt, path, data, cached, license_code=None):
+    def _receipt(self, src, fmt, path, data, cached, license_code=None, info=None):
         result = {"ok": True, "id": self.id, "source": src, "format": fmt, "cached": cached,
                   "path": str(path), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                   "attempts": self.attempts}
         if src in ("wiley", "elsevier"):
             result["rights"] = RIGHTS
+        if src in aggregators.SOURCES:
+            # Neither DOI equality nor PDF syntax establishes an edition.
+            result["edition"] = "unverified"
         if license_code:
             result["license"] = str(license_code)[:90]
+        if info:
+            result.update(info, receipt=str(path) + ".paperfetch.json")
         return result
 
     def _download(self, src, fmt):
@@ -186,8 +204,13 @@ class Fetch:
             if not rec.get(fmt + "_url"):
                 raise Failure("no_format", "PMC 该版本未提供此格式。")
             return net.get(base + "." + fmt), rec.get("license_code")
+        if src == "europepmc":
+            self.epmc = europepmc.resolve(self.id)
+            return net.get(EPMC + self.epmc["pmcid"] + "/fullTextXML", accept="application/xml"), None
         if not self.id.startswith("10."):
             raise Failure("wrong_id", "此来源需要 DOI。")
+        if src in aggregators.SOURCES:
+            return aggregators.pdf(self.id, src, self.cfg.get(src), check_file)
         if src in publishers.SOURCES:
             return publishers.pdf(src, self.id)
         doi = quote(self.id, safe="/")
@@ -230,9 +253,9 @@ class Fetch:
 
     def _available(self, fmt):
         if fmt == "pdf":
-            return self.sources
+            return [s for s in self.sources if s not in XML_ONLY]
         # JATS is a valid download, but not a usable input for our reading edition.
-        allowed = ("elsevier",) if self.reading_pdf else ("pmc", "elsevier")
+        allowed = ("elsevier",) if self.reading_pdf else ("pmc", "elsevier", *XML_ONLY)
         return [s for s in self.sources if s in allowed]
 
     def _cached(self):
@@ -242,6 +265,9 @@ class Fetch:
                 try:
                     if path.is_file() and not path.is_symlink() and path.stat().st_size <= net.MAX_FILE:
                         data = path.read_bytes()
+                        if src in editions.PROVIDERS:
+                            info = editions.receipt(path, data, self.id, src)
+                            return self._receipt(src, fmt, path, data, True, info=info)
                         check_file(data, fmt, self.id, src)
                         return self._receipt(src, fmt, path, data, True)
                 except Failure:
@@ -255,16 +281,28 @@ class Fetch:
             for src in self._available(fmt):
                 if src in self.excluded:
                     continue
+                # Unkeyed Semantic Scholar shares a heavily throttled public pool.
+                # Do not let it stop an automatic batch before licensed routes.
+                if self.source in ("auto", "oa") and src in aggregators.SOURCES and not self.cfg.get(src):
+                    continue
+                info = license_code = None
                 try:
-                    data, license_code = self._download(src, fmt)
-                    check_file(data, fmt, self.id, src)
+                    net.require_online(src)
+                    if src in editions.PROVIDERS:
+                        data, fields = editions.PROVIDERS[src].download(self.id, src, fmt)
+                        info = editions.verify(data, self.id, src, fmt, fields)
+                    else:
+                        data, license_code = self._download(src, fmt)
+                        check_file(data, fmt, self.id, src, record=self.epmc)
                 except Failure as err:
                     self.attempts.append({"source": src, "format": fmt, "code": err.code, "message": err.hint})
-                    if err.code in ("retracted", "http_429"):
+                    if err.code in ("retracted", "http_429") or src in net.PAUSED:
                         return {"ok": False, "id": self.id, "code": err.code, "message": err.hint,
                                 "attempts": self.attempts}
                     if (src == "pmc" and self.pmc is None) or err.code in ("not_configured", "busy", "tls"):
                         self.excluded.add(src)
+                    if src == "pmc" and err.code == "no_pmcid":
+                        self.excluded.add("europepmc")  # Same DOI lookup already missed.
                     continue
                 except (ValueError, AttributeError, TypeError, KeyError, IndexError):
                     self.attempts.append({"source": src, "format": fmt, "code": "invalid_response", "message": "来源数据结构异常。"})
@@ -278,14 +316,16 @@ class Fetch:
                         f.write(data)
                         f.flush()
                         os.fsync(f.fileno())
+                    if info:
+                        editions.receipt(path, data, self.id, src, info)
                     os.replace(temp, path)
                 finally:
                     if temp:
                         temp.unlink(missing_ok=True)
-                return self._receipt(src, fmt, path, data, False, license_code)
+                return self._receipt(src, fmt, path, data, False, license_code, info)
         if not self.attempts:
             return {"ok": False, "id": self.id, "code": "unsupported_format", "attempts": [],
-                    "message": "所选来源不支持该格式。XML 仅支持 PMC 和 Elsevier。"}
+                    "message": "所选来源不支持该格式。作者稿、EFetch、预印本专用渠道及 Europe PMC 仅 XML；仅 Elsevier 可转排。"}
         return {"ok": False, "id": self.id, "code": "unavailable", "attempts": self.attempts}
 
 
@@ -294,7 +334,10 @@ def safe_call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except Failure as err:
-        return {"ok": False, "code": err.code, "message": err.hint}
+        result = {"ok": False, "code": err.code, "message": err.hint}
+        if err.diagnostic is not None:
+            result["diagnostic"] = err.diagnostic
+        return result
     except vault.SettingsError as err:
         return {"ok": False, "code": "settings_error", "message": str(err)}
     except OSError:
@@ -311,14 +354,37 @@ def reading_copy(path, cfg, output_dir=None, offline=False, overwrite=False, *, 
     return {**convert(path, cfg, output_dir, offline, overwrite, reuse=reuse), "rights": RIGHTS}
 
 
+def import_preprint(opts):
+    """Verify an existing JATS file without a publisher request or a vault read."""
+    xml = supplements.local(opts.xml)
+    if xml.suffix.lower() not in (".xml", ".nxml"):
+        raise Failure("invalid_file", "请选择本机 JATS XML 或 NXML 文件。")
+    dest = supplements.local(opts.output_dir) if opts.output_dir else xml.parent
+    job = Fetch(opts.doi, {"output": str(dest)}, opts.source, "xml")
+    data = supplements.read_file(xml)
+    info = editions.verify(data, job.id, opts.source, "xml", {"acquisition": "local_import"})
+    target = job._path(opts.source, "xml")
+    sidecar = target.with_suffix(".xml.paperfetch.json")
+    if prior := job._cached():
+        if prior["sha256"] == hashlib.sha256(data).hexdigest():
+            return prior
+    if target.exists() or target.is_symlink() or sidecar.exists() or sidecar.is_symlink():
+        raise Failure("output_exists", "已有预印本或回执，未覆盖。请另选输出目录。")
+    supplements.write(target, data)
+    editions.receipt(target, data, job.id, opts.source, info, create_only=True)
+    return job._receipt(opts.source, "xml", target, data, False, info=info)
+
+
 def cli(opts):
+    if opts.command == "import-preprint":
+        return import_preprint(opts)
     if opts.command == "summarize-supplement":
         return supplements.summarize(opts.path)
     if opts.command == "search":
         return search(opts.query, opts.limit, opts.db)
     if opts.command == "doctor":
         import doctor
-        return {"version": VERSION, **doctor.run()}
+        return {"version": VERSION, "disabled_online_sources": sorted(net.PAUSED), **doctor.run()}
     si = opts.command == "download" and supplements.requested(opts)
     if si and opts.input_file:
         opts.input_file = str(supplements.local(opts.input_file))
@@ -388,11 +454,17 @@ def parse_args(argv=None):
                    help="citation：另存 CSV 中年份、作者、期刊和标题组成的副本")
     d.add_argument("--resume", action="store_true", help="保存清单进度；重复命令复用完成项，每次最多尝试 20 条")
     d.add_argument("--progress", action="store_true", help="向 stderr 输出逐条 JSON 进度")
-    d.add_argument("--source", choices=SOURCES, default="auto")
+    d.add_argument("--source", choices=_KNOWN, default="auto", metavar="{" + ",".join(SOURCES) + "}",
+                   help="作者稿、EFetch 需显式指定；zenodo / biostudies / pmcmedia 仅用于附件。")
     d.add_argument("--format", choices=FORMATS, default="auto")
     d.add_argument("--refresh", action="store_true", help="跳过已有副本，校验通过后替换")
     d.add_argument("--reading-pdf", action="store_true", help="保留原 PDF；仅获得 Elsevier XML 时转为图文阅读版")
     supplements.arguments(d)
+    imp = sub.add_parser("import-preprint", help="离线核验并导入合法取得的预印本 JATS；不联网、不覆盖")
+    imp.add_argument("xml", metavar="XML")
+    imp.add_argument("--doi", required=True, help="待核对的预印本 DOI")
+    imp.add_argument("--source", choices=("biorxiv", "medrxiv"), required=True)
+    imp.add_argument("--output-dir", help="缓存目录，默认在输入文件旁")
     summary = sub.add_parser("summarize-supplement", help="仅在本机统计附件结构，不输出原始数据")
     summary.add_argument("path", metavar="FILE")
     c = sub.add_parser("convert", help="将本地 Elsevier XML 转为插图随文的 PDF 阅读版")

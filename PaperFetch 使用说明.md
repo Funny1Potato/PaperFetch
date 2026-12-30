@@ -15,6 +15,8 @@
 $pf = ".agents/skills/paper-fetch/paper.py"
 ```
 
+`search` 默认查 Crossref。可输入 DOI、`doi:` 或 DOI 链接精确查询，返回编号必须一致。较长英文题名会先取最多 40 条候选再排序，优先显示规范化题名相同的记录，返回量仍由 `--limit`（1–20）决定。`ambiguous_title` 表示同名论文有不同 DOI，即使只显示一项，也请核对版本、期刊和年份。短关键词、中文检索和 `--db europepmc` 仍按索引原序返回。
+
 ## 如何填写
 
 | 项目 | 填写内容及限制 |
@@ -24,12 +26,32 @@ $pf = ".agents/skills/paper-fetch/paper.py"
 | [PMC](https://pmc.ncbi.nlm.nih.gov/tools/cloud/)、[arXiv](https://arxiv.org/)、[PLOS](https://journals.plos.org/) | 无需密钥。通过 Europe PMC 用 DOI 匹配 PMCID，核对公开数据集版本与 DOI，尝试 PDF 或 JATS XML；也可直接给 PMCID、arXiv 编号或支持的 PLOS 期刊 DOI。 |
 | [Unpaywall](https://unpaywall.org/products/api) | 可选。填真实联系邮箱，查询时会将邮箱和 DOI 发送给该服务。只取受支持的开放仓储 PDF，不自动抓取订阅网页。 |
 | [OpenAlex](https://openalex.org/settings/api) | 可选。填写后启用 [开放全文缓存](https://developers.openalex.org/download/full-text-pdfs)。查询及下载会使用账户额度，受平台计量规则约束，不想使用就留空或清除。 |
+| [CORE](https://core.ac.uk/services/api) `core` | 需填写 API Key。每个 DOI 最多查 5 条输出记录。优先试原始仓储 PDF，再试 CORE 镜像（直链合计至多 2 条），必要时再请求 1 次 [CORE 文件接口](https://api.core.ac.uk/docs/v3)。查询和下载都可能消耗额度。 |
+| [Semantic Scholar](https://www.semanticscholar.org/product/api) `semanticscholar` | 按 DOI 查开放 PDF。指定此来源可不填 Key；匿名共享额度容易限流，`auto` 和 `oa` 仅在配置 Key 后联网查询本服务。 |
+| [Europe PMC](https://europepmc.org/RestfulWebService) `europepmc` | 无需配置。用 DOI 或 PMCID 匹配唯一的开放记录，获取 JATS 正文 XML，或单独请求补充材料 ZIP。 |
 
-用过的密钥不会回填到文本框。留空表示保留已有值；需要删除时勾选对应「清除」再保存。清除 Elsevier Key 时请一并清除对应 Insttoken。**已保存不等于授权成功**。
+用过的密钥不会回填到文本框。留空表示保留已有值；需要删除时勾选对应「清除」再保存。清除 Elsevier Key 时请一并清除对应 Insttoken。**已保存不等于授权成功**。同一 Windows 用户的旧版也使用此配置，设置新密钥后不要再用旧版窗口保存，旧版不认识新增字段。
 
 ## 新增全文渠道
 
-v0.3.0 新增以下四个开放 PDF 来源，无需新密钥。提供 DOI 即可；`auto` 和 `oa` 先查本地缓存，未命中时优先尝试匹配的出版商，再按需查找其他开放版本。收到 429 则立即暂停。
+v0.4.0 可单独指定以下来源。每行是独立的示例，不必依次运行：
+
+```powershell
+$id = Read-Host "输入论文 DOI"
+py -3 -B -X utf8 $pf download $id --source core --format pdf
+py -3 -B -X utf8 $pf download $id --source semanticscholar --format pdf
+py -3 -B -X utf8 $pf download $id --source europepmc --format xml
+```
+
+`core` 和 `semanticscholar` 要求元数据 DOI 一致，不跟随任意网站或 DOI 落地页。只在可信仓储或受支持的服务接口取文件，密钥不转发给仓储。两者的 `edition: unverified` 表示无法确认是原刊、作者稿还是预印本；请核对 PDF 首页。`no_archive_pdf` 表示未得到受支持的仓储链接。`auto` 和 `oa` 可复用已有文件；联网时只调用已配置密钥的这两个 PDF 源。
+
+Semantic Scholar 会在同一条开放记录中核对 DOI 和 arXiv 编号。首选仓储超时、文件截断或部分服务端错误时，最多再请求 1 个不同仓储的 arXiv 副本。精确指向同一 DOI 的 APS 解析链接不作为下载地址，有对应 arXiv 编号时只取该副本。拒绝访问、限流、验证页或 TLS 校验失败时不换仓储重试。
+
+CORE 返回 `deleted: "ALLOWED"` 不代表论文已删除。只有全文状态为 `enabled` 时才从原始全文链接中选取受支持的 HTTPS PDF，不会向仓储发送 CORE 密钥。若 `attempts` 中的 `http_403` 明确提示「CORE 文件站要求浏览器验证」，程序不会再通过计量接口重复请求该镜像。这不代表 API 密钥失效；可改用其他授权来源。
+
+`europepmc` 支持 DOI 或 PMCID，默认仅下 XML；自动流程在 PMC 数据集未取得可用 XML 时也可走此渠道。它不参与 `--format pdf` 或 `--reading-pdf`。完整性检查包括文章编号、正文和可用的撤稿标记，不把摘要当成正文。
+
+以下四个开放 PDF 来源，无需新密钥。提供 DOI 即可；`auto` 和 `oa` 先查本地缓存，未命中时优先尝试匹配的出版商，再按需查找其他开放版本。收到 429 则立即暂停。
 
 > 用 PaperFetch 下载这份 DOI 清单，只要开放 PDF。列出每篇的实际来源，标明哪些复用了本地文件。
 
@@ -48,6 +70,27 @@ MDPI 和 eLife 会向 [Crossref](https://www.crossref.org/documentation/retrieve
 $id = Read-Host "粘贴 MDPI 论文的 DOI"
 py -3 -B -X utf8 $pf download $id --source mdpi --format pdf
 ```
+
+### PMC 作者稿、EFetch 与离线预印本
+
+下面两个来源只在明确指定时请求，无需密钥。它们只下载 XML，不参与 `auto`、`oa`、`--format pdf` 或 `--reading-pdf`。也可在「单篇试下载」下拉框选择。
+
+| 来源 | 输入和验证 |
+|---|---|
+| [PMC 作者稿](https://pmc.ncbi.nlm.nih.gov/tools/amdataset/) `pmcmanuscript` | DOI 或 PMCID。检查最多 8 个云端版本，只有唯一作者稿、版本、许可、XML 和官方校验值均吻合才保存。`edition: author_manuscript` 非原刊。`TDM` 不等于允许公开转载。 |
+| [PMC EFetch](https://pmc.ncbi.nlm.nih.gov/tools/developers/) `efetch` | DOI 或 PMCID。先经 Europe PMC 核对唯一记录和撤稿标记，保留原始 XML（可含 `pmc-articleset` 外层）。缺少明确作者稿标记则为 `unverified`，不证明是原刊或可再分发。 |
+
+```powershell
+py -3 -B -X utf8 $pf download PMC9675396 --source pmcmanuscript
+py -3 -B -X utf8 $pf download PMC8270360 --source efetch
+```
+
+保留 XML 旁的 `.xml.paperfetch.json` 回执。缓存复核 SHA-256、编号和版别，不联网检查是否有新版本或后续撤稿。明确要重查才加 `--refresh`。缺少全文、许可不明、限流或拒绝访问不说明论文不存在。
+
+**bioRxiv 和 medRxiv 暂停联网。** 已有缓存仍可在本地校验。缺少有效缓存或要求刷新时，旧命令返回 `source_disabled`，不会查询版本或下载文件。
+
+将 `$xml` 和 `$preprint` 分别替换为已合法取得的本地 JATS 文件路径和该平台的预印本 DOI。
+运行 `py -3 -B -X utf8 $pf import-preprint $xml --source biorxiv --doi $preprint --output-dir papers`（或 `medrxiv`）。导入不联网，不覆盖已有副本；必须从 XML 核对 DOI、平台、版本号、开放许可和正文。省略输出目录时写在输入旁。`acquisition: local_import` 仅表示离线导入，不验证最新版本；复用时请指定相同输出目录。
 
 ## 把 Elsevier XML 转为随文图表 PDF
 
@@ -75,6 +118,8 @@ py -3 -B -X utf8 $pf download $id --source elsevier --reading-pdf
 
 - 已有原图可按 XML 对象清单放入同目录的 `文章.images`，如 `gr1_high.jpg`、`ga1_high.jpg`。优先匹配高清对象，清单无高清时匹配 `gr1_standard.jpg` 等。只使用本地图时加 `--offline`。联网补图用于当次打印，不另存图库。
 - `unplaced_float` 表示图表缺少可靠位置，`missing_image`、`missing_object`、`image_mismatch` 表示未取得或无法校验图件。遇到这些情况不会输出缺图版，也不会覆盖已有 PDF。每篇限 100 张不同图件，单张 32 MiB，合计 256 MiB。
+- 定义列表的术语和释义分开排版，嵌套段落逐一核对。`rad` 按自由基点 `•` 排印，保留原有上下标。单列多行公式每行有一个直接的 `malignmark` 时按标记对齐；更复杂的对齐组按零宽标记处理，不保证与原刊对齐一致。
+- `unsupported_structure` 会中止该篇。按 `results[].index` 找到对应输入；`diagnostic.node` 是节点名，`xml_path` 是从 1 开始编号的同名节点路径，`reason` 是原因。计数错误另列 `check`、`expected`、`actual`；未知字形可附短名 `glyph`。反馈时只提供结构诊断，不要粘贴全文或密钥。
 - 回执中 `edition: reading` 表示随文阅读版，`counts` 报告页数、正文图、表格、图文摘要和实际图件数等。联动转换时 `download.path` 为原 XML，转换成功后 `path` 才是阅读版。只要原始 PDF 请用 `--format pdf`，不要加 `--reading-pdf`。
 
 ## 批量下载和续传
@@ -117,6 +162,8 @@ py -3 -B -X utf8 $pf download --input-file papers.txt --supplements --resume --p
 - 直接指定 `.xml` / `.nxml` 时默认保存在 XML 旁；给编号时在已配置的目录查找该编号的标准缓存。`--output-dir` 可指定本次目录（用编号时也从这里查缓存）。多个来源同时有 XML 时，优先匹配出版商；需要特定版本请直接指定 XML 或 `--source`。
 - **Elsevier**：按 `e-component` 和对象记录识别全部可核实的 `mmcN`，不把正文图、缩略图、作者稿列为独立附件。只有 DOI 或 PDF、或部分记录缺文件名时，下载模式可通过[对象接口](https://dev.elsevier.com/documentation/ObjectRetrievalAPI.wadl)获取[附件元数据](https://dev.elsevier.com/sd_object_retrieval_views.html)及文件；需相应 Key 和授权，可能消耗对象接口额度。
 - **PMC**：仅取 [PMC OA](https://pmc-oa-opendata.s3.amazonaws.com/README.txt) 已核验版本中与 JATS 附件路径匹配的媒体，不把所有图片视为附件。无 XML 时可用 `download $id --source pmc --supplements --pmc-file $relative` 指定已知文件的相对路径。多版本不猜最新版；无明确版本时最多对照最近 8 个版本的元数据和本地文件校验值，无法核实则停止。
+- **Europe PMC 资料包**：用 `download $id --source europepmc --supplements` 单独获取 ZIP。`$id` 必须为 DOI 或 PMCID，不是本地 XML。用同一编号和目录改为 `--list-supplements` 可离线查回执；无回执返回 `no_inventory`。重复运行复核后复用，长清单可加 `--resume`。不接收 `--import-supplement` 或 `--pmc-file`。
+  只请求元数据和官方资料包，不下载正文、不自动解压。`hasSuppl=N` 时不请求 ZIP。`bundle_successes: 1` 表示 1 份包通过容器、路径、压缩限制及 CRC 检查，`supplements[0].path` 指向 ZIP。包内仍可能含插图；`attachment_successes: 0` 和 `inventory_incomplete: true` 表示未逐项确认独立附件，不能推断已经收齐。
 - **Wiley**：已有 WileyML 或 JATS 可指定 `--source wiley`。只有 PDF 时，提供官网列出的文件名和可选的同 DOI 官方附件直链。正文 TDM Token 不会传给附件站。没有直链时只登记入口，不猜测链接；403 后不自动重试或绕过登录。
 
 ```powershell
@@ -130,6 +177,42 @@ py -3 -B -X utf8 $pf download $id --source wiley --import-supplement $original
 ```
 
 如果是从 XML 枚举的，请用同一 XML 代替 `$id` 进行导入。导入不联网，只复制经校验的原件，不移动或修改文件；`status: imported` 表示由用户提供，不能证明在线权限。重名时用 `--ref` 指定唯一编号。
+
+### 联网发现仓储文件
+
+没有本地 XML 时，可以按论文 DOI 查公开仓储。`--discover-supplements` 联网并保存清单，**不下载正文或附件**。普通论文 DOI 默认依次查询 Zenodo 和 BioStudies；若只允许向特定服务发送编号，请指定 `--source`。在图形界面选「仅查附件」也只保存所选仓储清单。
+
+| 来源 | 可直接指定 | 用论文编号时如何核对 |
+|---|---|---|
+| [Zenodo](https://developers.zenodo.org/#records) `zenodo` | `zenodo:15274182` 或数据 DOI | 核对数据集 DOI 或 `isSupplementTo`；概念号须能确认最新版本，文件绑定具体记录。 |
+| [BioStudies](https://www.ebi.ac.uk/biostudies/help) `biostudies` | `S-BSST1`、`E-MTAB-1` 等记录号 | DOI 或 PMCID 必须与记录的 Publication 栏匹配；不展开外部文件列表。 |
+| PMC 开放附件 `pmcmedia` | 仅 PMCID，须显式指定 | 版本须唯一、开放且未撤稿；只列文件名带附件标记、格式支持且有 MD5 的候选。不下载正文，不保证清单完整。 |
+
+```powershell
+$id = Read-Host "输入论文 DOI，或直接输入 zenodo:15274182"
+py -3 -B -X utf8 $pf download $id --discover-supplements
+$source = Read-Host "填写命中项的 source，如 zenodo"
+py -3 -B -X utf8 $pf download $id --source $source --list-supplements
+$ref = Read-Host "复制确认要下载的文件 ref"
+py -3 -B -X utf8 $pf download $id --source $source --supplements --ref $ref
+```
+
+- 普通论文 DOI 每家最多核对 5 条候选详情，按结构化关联确认，不按标题猜测；原生记录号、可识别的仓储 DOI 和 PMCID 只查询对应来源。每家每次最多 200 个文件，单个 96 MiB。`supported` 只说明格式和声明大小在范围内。
+- 看 `supplements[].source/record/ref/filename/expected_bytes`。`listed` 不是下载成功。联合查询查看 `repositories[]` 和 `repositories_not_attempted`；部分失败仍保留已核对项，429 立即停。`inventory_incomplete`、警告或空清单均不能证明没有其他附件。
+- 下载时指定仓储，再次联网核对归属。`pmcmedia` 须明确选一件；其他仓储省略 `--ref` 会尝试该来源全部候选；优先按 `ref` 选定文件，版本或校验值变化后重新查清单。复用、`--resume`、离线 `--import-supplement` 继续使用同一来源、编号和目录。对照已知大小和官方 MD5（如有），另存 SHA-256；不跟随清单里的外链。
+
+
+如果 Europe PMC 整包下载超时或遇到服务器错误，`alternatives` 会列出独立入口，不会悄悄切换仓储。以下示例只查单件候选，第二步请先核对文件名和编号：
+
+```powershell
+py -3 -B -X utf8 $pf download PMC8497572 --source pmcmedia --discover-supplements
+$ref = Read-Host "填入核对后的 ref"
+py -3 -B -X utf8 $pf download PMC8497572 --source pmcmedia --supplements --ref $ref
+```
+
+也可用 `--source biostudies` 重新列单并按其编号选择。单件不等于 ZIP。
+
+**Figshare 暂停联网。** 旧命令请求在线清单或文件时返回 `source_disabled`。如有旧清单，保留相同的编号、输出目录和 `--source figshare`，通过 `--list-supplements` 离线复核，或用 `--import-supplement` 和 `--ref` 导入合法取得的同名原件。没有旧清单时无法新建。
 
 ### 如何看结果与重试
 
@@ -165,6 +248,9 @@ PaperFetch 本身不读写文献库。先核对 DOI 和版本，再将下载的 
 - 检索词会发送到所选学术索引。默认下载会将 DOI 依次提交给适用的服务；有保密需求时指定单个来源。程序不把全文上传给模型、不代签协议、不操作 Zotero。机构文章仅按许可使用，注意 [Elsevier TDM 要求](https://dev.elsevier.com/tdm_service.html) 和 [Wiley 条款](https://onlinelibrary.wiley.com/terms-and-conditions)，按项目要求处理本地副本。
 - 优先复用所选来源与格式的有效本地文件。新下载优先开放 PDF，再按常见 DOI 前缀尝试机构 PDF，最后按需尝试全文 XML。非典型 DOI 可手动选出版商。每次最多 20 篇，串行；遇 429 停止后续批次项。单文件上限 96 MiB。工具检查 PDF 头尾、XML 正文、部分来源的 DOI 等；不保证所有 PDF 的身份和可读性，请核对首页。
 - 提示 401 / 403：检查令牌和 API 权限。Wiley 404 可能是订阅或网络问题，不代表论文不存在。校园网网页能看不代表 API 一定有权下载。超时、网络错误或受限跳转也不代表没有全文。下载请求通过直连 HTTPS 工作，不调用浏览器或网页登录状态。
+- EBI 的公开检索、正文、资料包、BioStudies 路径和 ACL 的论文 PDF 若在发送请求前握手中断、重置或超时，Windows 可改用系统 WinHTTP 一次。两条路径均校验证书。已收到响应、已发送请求或证书不通过时不切换。Europe PMC 正文 XML 的读取超时为 60 秒，ZIP 为 90 秒。
+- `doctor` 的 `disabled_online_sources` 列出暂时停用的来源。`source_disabled` 不是论文或附件不存在。若收到 `http_403` 或 `browser_challenge` 验证提示，请在官网人工确认权限，不要反复请求。
+- 收到 429 后，内置固定 API 和文件站会在当前 Windows 用户下跨命令记住等待时间。优先遵循 `Retry-After`，无有效值时记 60 秒；本地最长记 24 小时，服务端要求更久时仍须遵守。冷却期内直接提示剩余秒数，不发送请求，也不排队重试。
 
 ## 迁移与自检
 

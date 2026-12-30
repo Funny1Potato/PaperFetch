@@ -26,6 +26,11 @@ h2{font-size:15pt;color:#0d535a;border-top:1pt solid #a7c4c9;padding-top:7pt} h3
 .aff{font-size:9.3pt;color:#314957;margin:0 0 5pt;line-height:1.4;break-inside:avoid} .aff strong{color:#00746e}
 .affiliations{margin:0 0 14pt}.equation{text-align:center;padding:8pt 0 12pt;font-size:11.7pt;break-inside:avoid;position:relative}
 .equation .label{position:absolute;right:0;font-size:9pt;color:#173e51}math{font-family:"Cambria Math",math} .equation math{margin:0 auto}
+/* Chromium uses its legacy alignment keywords for MathML table cells. */
+mtd.eq-before{text-align:right;text-align:-webkit-right;padding-right:0}
+mtd.eq-after{text-align:left;text-align:-webkit-left;padding-left:0}
+dl{margin:0 0 8pt}dt{font-weight:700;color:#17545d;break-after:avoid}dd{margin:0 0 5pt 16pt}
+dd>p,li>p{margin:0 0 3pt;text-align:left}li>p:first-of-type{display:inline}
 .image{margin:0 auto 10pt;text-align:center;line-height:0}.image img{max-width:100%;height:auto;width:auto;object-fit:contain;display:block;margin:auto}
 .caption{margin:4pt 0;font-size:9.45pt;line-height:1.37;color:#273946;orphans:3;widows:3}
 .caption p{text-align:left;margin:0 0 4pt}figure .caption{border-left:2.1pt solid #1d817d;padding-left:8pt}

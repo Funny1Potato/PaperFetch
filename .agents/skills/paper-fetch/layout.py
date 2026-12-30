@@ -12,6 +12,12 @@ from lxml import etree as ET
 from net import Failure
 
 
+# Elsevier Science Grid Bo0/Bo1: radical dot and pentagon. These are print
+# equivalents, not assigned entity code points. Keep the surrounding sup/inf.
+GLYPHS = {"sbnd": "–", "dbnd": "=", "tbnd": "≡", "rad": "•", "pent": "⬠"}
+BLOCKS = {"display", "list", "def-list", "formula"}
+
+
 def tag(node):
     return node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
 
@@ -62,8 +68,29 @@ def doi_link(doi):
     return href("https://doi.org/" + quote(doi, safe="/():.-_"), esc(doi))
 
 
-def unsupported():
-    raise Failure("unsupported_structure", "XML 结构不支持无损转排；已停止，保留原文件。")
+def xml_path(node):
+    """Local names and one-based sibling ordinals only; never include text, IDs or URIs."""
+    parts = []
+    while node is not None:
+        name = tag(node)
+        index = 1 + sum(tag(s) == name for s in node.itersiblings(preceding=True))
+        parts.append(f"{name[:64]}[{index}]")
+        node = node.getparent()
+    return "/" + "/".join(reversed(parts))
+
+
+def unsupported(node, reason, *, check=None, expected=None, actual=None):
+    path = xml_path(node)
+    info = {"reason": reason, "node": tag(node)[:64], "xml_path": path}
+    detail = reason
+    if check is not None:
+        info.update(check=check, expected=expected, actual=actual)
+        detail = f"{check}：预期 {expected}，实际 {actual}"
+    if reason == "unknown_glyph" and re.fullmatch(r"[A-Za-z][A-Za-z0-9.-]{0,31}", attr(node, "name")):
+        info["glyph"] = attr(node, "name")
+        detail += ": " + info["glyph"]
+    raise Failure("unsupported_structure", f"XML 结构不支持无损转排（{detail}），位置：{path}。已保留原文件。",
+                  diagnostic=info) from None
 
 
 def parse(data):
@@ -91,7 +118,7 @@ def parse(data):
     # IDs are interpolated as local anchors only. Reject malformed IDs, never repair by truncation.
     for x in article.iter():
         if ident(x) and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", ident(x)):
-            unsupported()
+            unsupported(x, "invalid_id")
     return root, doi
 
 
@@ -104,39 +131,75 @@ def locator(node):
 
 def placement(body, floats):
     """Collect all anchors before resolving any references. Emit each float exactly once."""
-    by_id = {ident(x): x for x in floats}
-    if len(by_id) != len(floats) or "" in by_id:
-        unsupported()
+    by_id = {}
+    for obj in floats:
+        key = ident(obj)
+        if not key or key in by_id:
+            unsupported(obj, "invalid_float_id")
+        by_id[key] = obj
     anchors, mentions = {}, {}
-    for index, para in enumerate(allof(body, "para")):
-        for order, marker in enumerate(para.iter()):
-            name = tag(marker)
-            if name not in ("float-anchor", "cross-ref", "cross-refs"):
-                continue
-            target = anchors if name == "float-anchor" else mentions
-            for offset, key in enumerate(attr(marker, "refid").split()):
-                target.setdefault(key.lstrip("#"), (index, order, offset, para))
+    for order, marker in enumerate(body.iter()):
+        name = tag(marker)
+        if name not in ("float-anchor", "cross-ref", "cross-refs"):
+            continue
+        # A list inside a paragraph can have paragraphs of its own. The nearest
+        # paragraph owns the marker, not the first ancestor visited in a tree walk.
+        para = next((x for x in marker.iterancestors() if tag(x) == "para"), None)
+        if para is None:
+            continue
+        target = anchors if name == "float-anchor" else mentions
+        for offset, key in enumerate(attr(marker, "refid").split()):
+            target.setdefault(key.lstrip("#"), (order, offset, para))
     planned, counts = defaultdict(list), Counter()
     for key, node in by_id.items():
         pos = anchors.get(key, mentions.get(key))
         if pos is None:
             raise Failure("unplaced_float", "存在既没有段落锚点也没有正文引用的图表，未将它猜放在文末。")
         counts["anchored" if key in anchors else "by_reference"] += 1
-        planned[pos[3]].append((pos[:3], node))
+        planned[pos[2]].append((pos[:2], node))
     return {p: [x for _, x in sorted(items, key=lambda t: t[0])] for p, items in planned.items()}, counts
 
 
-def mathml(node):
+def aligned_equations(table):
+    """A single alignment point per row can be typeset as two flush MathML columns."""
+    for row in table:
+        if tag(row) != "mtr" or len(row) != 1 or tag(row[0]) != "mtd":
+            return False
+        cell = row[0]
+        if len(subs(cell, "malignmark")) != 1 or any(
+                tag(x) == "maligngroup" and i != 0 for i, x in enumerate(cell)):
+            return False
+    return bool(len(table))
+
+
+def mathml(node, *, align=False):
     name = tag(node)
-    if name == "maligngroup":
+    if name in ("maligngroup", "malignmark"):
+        if len(node) or (node.text or "").strip():
+            unsupported(node, "nonempty_alignment_marker")
+        if name == "malignmark" and node.get("edge", "left") not in ("left", "right"):
+            unsupported(node, "invalid_alignment_edge")
+        # Both markers have zero width. Emitting an unknown element inside mn/mi
+        # makes Chromium break the token across lines. Its tail belongs to the parent.
         return ""
     if name not in ("math mi mn mo mfrac msup mrow msqrt mtable mtr mtd mtext mspace msub "
                     "msubsup mover munder munderover menclose mstyle mroot mpadded mfenced").split():
-        unsupported()
+        unsupported(node, "unknown_mathml")
     attrs = "".join(f' {k}="{esc(v)}"' for k, v in node.attrib.items()
                     if k in ("mathvariant", "stretchy", "width", "displaystyle", "open", "close"))
-    inner = esc((node.text or "").strip())
-    inner += "".join(mathml(x) + esc((x.tail or "").strip()) for x in node)
+    if name == "mtable":
+        align = aligned_equations(node)
+    parts = [esc(node.text or "")]
+    before = None
+    for x in node:
+        parts.append(mathml(x, align=align and name in ("mtable", "mtr")))
+        if align and name == "mtd" and tag(x) == "malignmark":
+            before, parts = "".join(parts), []
+        parts.append(esc(x.tail or ""))
+    inner = "".join(parts)
+    if before is not None:
+        return (f'<mtd{attrs} class="eq-before">{before}</mtd>'
+                f'<mtd{attrs} class="eq-after">{inner}</mtd>')
     return f"<{name}{attrs}>{inner}</{name}>"
 
 
@@ -149,9 +212,11 @@ class Layout:
         self.title = txt(sub(self.head, "title"))
         self.journal = txt(sub(self.core, "publicationName"))
         self.floats = list(sub(self.article, "floats")) if sub(self.article, "floats") is not None else []
-        if any(tag(x) not in ("figure", "table") for x in self.floats):
-            unsupported()
+        for obj in self.floats:
+            if tag(obj) not in ("figure", "table"):
+                unsupported(obj, "unknown_float")
         self.plan, self.counts = placement(self.body, self.floats)
+        self.rendered = set()
         self.graphical = allof(self.head, "figure")
         self.refs = allof(self.tail, "bib-reference")
         self.images = [x for x in self.article.iter() if tag(x) in ("figure", "inline-figure")
@@ -162,6 +227,12 @@ class Layout:
         self.keys = {ident(x) for x in self.article.iter() if ident(x) and tag(x) in
                      ("section", "affiliation", "correspondence", "footnote", "bib-reference",
                       "figure", "table", "table-footnote", "formula", "e-component")}
+
+    def count(self, node, key):
+        if node in self.rendered:
+            unsupported(node, "duplicate_render", check=key, expected=1, actual=2)
+        self.rendered.add(node)
+        self.counts[key] += 1
 
     def image(self, node, cls, style=""):
         key = locator(node)
@@ -178,21 +249,28 @@ class Layout:
     def token(self, x):
         name = tag(x)
         if name == "math":
-            self.counts["math"] += 1
+            self.count(x, "math")
             return mathml(x)
         if name == "inline-figure":
             return self.image(x, "inlineimg")
         if name == "glyph":
-            glyph = {"sbnd": "–", "dbnd": "=", "tbnd": "≡"}.get(attr(x, "name"))
+            if len(x) or (x.text or "").strip():
+                unsupported(x, "nonempty_glyph")
+            glyph = GLYPHS.get(attr(x, "name"))
             if glyph is None:
-                unsupported()
+                unsupported(x, "unknown_glyph")
             return glyph
         if name in ("hsp", "float-anchor"):
             return "&thinsp;" if name == "hsp" else ""
+        if name == "def-list":
+            return self.definitions(x)
         if name == "list":
-            items = ["<li>" + esc(lab(y)) + " " + " ".join(self.inline(p) for p in subs(y, "para"))
-                     + "</li>" for y in subs(x, "list-item")]
+            items = (f"<li>{self.inline(y)}</li>" for y in subs(x, "list-item"))
             return "<ul>" + "".join(items) + "</ul>"
+        if name == "label" and tag(x.getparent()) == "list-item":
+            return self.inline(x) + " "
+        if name == "para" and tag(x.getparent()) in ("list-item", "def-description"):
+            return self.paragraph(x)
         if name == "display":
             return "".join(self.token(y) for y in x)
         if name == "formula":
@@ -220,11 +298,30 @@ class Layout:
             return href(attr(x, "href"), content)
         return content
 
+    def definitions(self, node):
+        # Elsevier uses adjacent term/description elements, not a wrapper per pair.
+        if (node.text or "").strip() or not len(node):
+            unsupported(node, "invalid_definition_list")
+        parts = ["<dl>"]
+        for child in node:
+            name = tag(child)
+            if (child.tail or "").strip():
+                unsupported(child, "unexpected_definition_text")
+            if name == "def-term":
+                parts.append(f"<dt>{self.inline(child)}</dt>")
+            elif name == "def-description" and len(parts) > 1:
+                parts.append(f"<dd>{self.inline(child)}</dd>")
+            else:
+                unsupported(child, "invalid_definition_item")
+        if tag(node[-1]) != "def-description":
+            unsupported(node[-1], "missing_definition_description")
+        return "".join(parts) + "</dl>"
+
     def paragraph(self, node):
-        self.counts["paragraphs"] += 1
+        self.count(node, "paragraphs")
         parts, text = [], esc(node.text or "")
         for child in node:
-            if tag(child) in ("display", "list", "formula"):
+            if tag(child) in BLOCKS:
                 if text.strip():
                     parts.append(f"<p>{text}</p>")
                 parts.append(self.token(child))
@@ -261,17 +358,17 @@ class Layout:
             elif name in ("section", "sections", "conflict-of-interest", "acknowledgment", "appendices",
                           "acknowledgments", "appendix", "data-availability", "author-contributions"):
                 result.append(self.section(child, level + int(title is not None)))
-            elif name in ("display", "list", "formula"):
+            elif name in BLOCKS:
                 result.append(self.token(child))
             else:
-                unsupported()
+                unsupported(child, "unknown_section_child")
         return "".join(result)
 
     def figure(self, node, graphical=False):
         key = ident(node) or f"abstract-{len(self.bookmarks)}"
         label = "Graphical abstract" if graphical else lab(node) or "Figure"
         self.bookmarks.append((label, key, True))
-        self.counts["graphical_abstracts" if graphical else "figures"] += 1
+        self.count(node, "graphical_abstracts" if graphical else "figures")
         caption = sub(node, "caption")
         lines = subs(caption, "simple-para")
         content = "".join(f"<p>{self.inline(p)}</p>" for p in lines) or self.inline(caption)
@@ -286,12 +383,15 @@ class Layout:
 
     def table(self, node):
         if len(subs(node, "tgroup")) != 1:
-            unsupported()
+            unsupported(node, "table_groups", check="tgroup", expected=1, actual=len(subs(node, "tgroup")))
         group = sub(node, "tgroup")
-        cols = int(attr(group, "cols"))
+        try:
+            cols = int(attr(group, "cols"))
+        except ValueError:
+            unsupported(group, "invalid_column_count")
         if not 1 <= cols <= 40:
-            unsupported()
-        self.counts["tables"] += 1
+            unsupported(group, "invalid_column_count")
+        self.count(node, "tables")
         names = {x.get("colname"): i for i, x in enumerate(subs(group, "colspec"))}
         key, label = ident(node), lab(node) or "Table"
         self.bookmarks.append((label, key, True))
@@ -302,17 +402,20 @@ class Layout:
             rows.append(f"<{part}>")
             for row in subs(sub(group, part), "row"):
                 col = 0
-                self.counts["rows"] += 1
+                self.count(row, "rows")
                 rows.append("<tr>")
                 for cell in subs(row, "entry"):
                     while col < cols and covered[col]:
                         col += 1
                     name = cell.get("namest") or cell.get("colname")
-                    start = names[name] if name else col
-                    end = names[cell.get("nameend")] + 1 if cell.get("nameend") else start + 1
-                    span = int(cell.get("morerows", 0)) + 1
+                    try:
+                        start = names[name] if name else col
+                        end = names[cell.get("nameend")] + 1 if cell.get("nameend") else start + 1
+                        span = int(cell.get("morerows", 0)) + 1
+                    except (KeyError, ValueError):
+                        unsupported(cell, "invalid_cell_span")
                     if not (col <= start < end <= cols and 1 <= span <= 65534) or any(covered[start:end]):
-                        unsupported()
+                        unsupported(cell, "invalid_cell_span")
                     for j in range(col, start):
                         if not covered[j]:
                             rows.append(f"<{cell_tag}></{cell_tag}>")
@@ -432,9 +535,28 @@ class Layout:
         if re.fullmatch(r"10\.[0-9]{4,9}/[^\s]+", doi) and compact(doi) not in compact(val):
             val += f' &nbsp;<span class="refdoi">{doi_link(doi)}</span>'
         if len(val.strip()) < 3:
-            unsupported()
+            unsupported(node, "incomplete_reference")
         self.counts["references"] += 1
         return f'<div class="entry" id="{ident(node)}"><span class="idx">{index:02d}</span>{val}</div>'
+
+    def verify_structure(self):
+        expected = Counter(locator(x) for x in self.images)
+        drawn = Counter(self.drawn)
+        if expected != drawn:
+            key = next(iter((expected - drawn) or (drawn - expected)))
+            node = next((x for x in self.images if locator(x) == key), self.article)
+            unsupported(node, "image_mismatch", check="image_occurrences",
+                        expected=expected[key], actual=drawn[key])
+        # Match source nodes as well as totals: a duplicate must never mask an omission.
+        for key, nodes, actual in (
+                ("rows", allof(self.article, "row"), self.counts["rows"]),
+                ("math", allof(self.article, "math"), self.counts["math"]),
+                ("floats", self.floats, self.counts["tables"] + self.counts["figures"]),
+                ("paragraphs", allof(self.body, "para") + allof(self.head, "para"), self.counts["paragraphs"])):
+            missing = next((x for x in nodes if x not in self.rendered), None)
+            if missing is not None or actual != len(nodes):
+                unsupported(missing if missing is not None else self.article, "count_mismatch",
+                            check=key, expected=len(nodes), actual=actual)
 
     def make(self):
         css = Path(__file__).with_name("reading.css").read_text(encoding="utf-8")
@@ -454,12 +576,7 @@ class Layout:
             self.bookmarks.append(("References", "bibliography", False))
             main += '<div id="bibliography" class="bibliography"><h2>References</h2>'
             main += "".join(self.reference(x, i) for i, x in enumerate(self.refs, 1)) + "</div>"
-        if (Counter(self.drawn) != Counter(locator(x) for x in self.images)
-                or self.counts["rows"] != len(allof(self.article, "row"))
-                or self.counts["math"] != len(allof(self.article, "math"))
-                or self.counts["tables"] + self.counts["figures"] != len(self.floats)
-                or self.counts["paragraphs"] != len(allof(self.body, "para")) + len(allof(self.head, "para"))):
-            unsupported()
+        self.verify_structure()
         # Explicit anchors let Chromium expose print-page destinations including fallback figures.
         links = "".join(href("#" + key, esc(text)) for text, key, _ in self.bookmarks)
         return page + front + '<nav class="map">' + links + "</nav><main>" + main + "</main></body></html>"

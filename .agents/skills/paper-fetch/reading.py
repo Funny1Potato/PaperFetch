@@ -24,7 +24,7 @@ from net import Failure
 MAX_IMAGE = 32 * 1024 * 1024
 MAX_IMAGES = 100
 OBJECT_API = "https://api.elsevier.com/content/object/doi/"
-GENERATOR = "paperfetch-reading/1"  # Bump when changing output or validation semantics.
+GENERATOR = "paperfetch-reading/2"  # Bump when changing output or validation semantics.
 MAX_RECEIPT = 4096
 COUNT_KEYS = {"pages", "images", "anchored", "by_reference", "figures", "tables", "graphical_abstracts",
               "paragraphs", "rows", "math", "references", "supplements", "local_images",
@@ -65,7 +65,10 @@ def images(doc, root, work, local, cfg, offline):
         obj = objects.get((key, quality))
         if obj is None:
             raise Failure("missing_object", "缺少插图对象清单，无法可靠匹配原图。")
-        w, h, size = (int(obj.get(k, 0)) for k in ("width", "height", "size"))
+        try:
+            w, h, size = (int(obj.get(k, 0)) for k in ("width", "height", "size"))
+        except ValueError:
+            layout.unsupported(obj, "invalid_image_dimensions")
         total += size
         if min(w, h, size) < 1 or size > MAX_IMAGE or total > 256 * 1024 * 1024 or w * h > 60000000:
             raise Failure("image_limit", "图像规格缺失或超出大小上限。")
@@ -285,7 +288,7 @@ def convert(source, cfg, output_dir=None, offline=False, overwrite=False, *, reu
             images(doc, root, work, path.with_suffix(".images"), cfg, offline)
             html = doc.make()
         except (ValueError, KeyError, TypeError, IndexError, RecursionError):
-            layout.unsupported()
+            layout.unsupported(doc.article, "invalid_structure")
         printed = print_pdf(exe, work, html)
         with quiet_pdf():
             data = finish(doc, printed, xml_sha256)

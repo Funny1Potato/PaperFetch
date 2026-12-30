@@ -114,6 +114,11 @@ class TestReadingCache(unittest.TestCase):
         self.get.assert_not_called()
         self.conflict()
 
+    def test_older_renderer_receipt_is_a_non_destructive_conflict(self):
+        with patch.object(reading, "GENERATOR", "paperfetch-reading/1"):
+            reading.convert(self.xml, {}, offline=True)
+        self.conflict(reuse=True)
+
     def test_manual_conversion_requires_explicit_overwrite_and_renews_both_files(self):
         first = reading.convert(self.xml, {}, offline=True)
         self.assertNotIn("cached", first)

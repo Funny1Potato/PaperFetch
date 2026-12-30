@@ -6,7 +6,7 @@ import re
 import tempfile
 from pathlib import Path
 
-FIELDS = ("elsevier", "insttoken", "wiley", "unpaywall", "openalex")
+FIELDS = ("elsevier", "insttoken", "wiley", "unpaywall", "openalex", "core", "semanticscholar")
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2] if HERE.parent.name == "skills" and HERE.parent.parent.name in (".agents", ".dsh") else HERE
 DEFAULT_OUTPUT = ROOT / "文献下载"

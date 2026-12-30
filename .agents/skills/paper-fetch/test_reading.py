@@ -134,6 +134,122 @@ class TestReading(unittest.TestCase):
         self.assertEqual(self.xml.read_bytes(), self.full)
 
 
+@unittest.skipUnless(compute, "Optional reading dependencies not present")
+class TestReadingStructure(unittest.TestCase):
+    # Structural reproductions only. Do not put licensed text or object records in fixtures.
+    def render(self, paras, *, head="", floats=""):
+        doc = layout.Layout(*layout.parse(record(paras=paras, head=head, floats=floats)))
+        doc.assets["gr1"] = (Path.cwd() / "unused.jpg", 32, 16)
+        return doc.make().split("<main>", 1)[1], doc.counts
+
+    def test_definition_list_paragraph_totals(self):
+        for doi, outer, definitions, total in (
+                ("10.1016/j.fbio.2021.101473", 41, 29, 70),
+                ("10.1016/j.scitotenv.2021.146454", 35, 11, 46)):
+            with self.subTest(doi=doi):
+                items = "".join(f"<def-term><italic>T{i}</italic></def-term>"
+                                f"<def-description><para>D{i}</para></def-description>"
+                                for i in range(definitions))
+                body = "<para>Other</para>" * (outer - 1)
+                body += f"<para>Start<def-list>{items}</def-list>End</para>"
+                page, counts = self.render(body)
+                self.assertEqual(counts["paragraphs"], total)
+                self.assertIn("<p>Start</p><dl><dt><i>T0</i></dt><dd><p>D0</p></dd>", page)
+                self.assertIn("</dl><p>End</p>", page)
+                self.assertEqual(page.count("<dt>"), definitions)
+                self.assertEqual(page.count("<dd>"), definitions)
+
+    def test_nested_lists_count_and_anchor_the_innermost_paragraph(self):
+        paras = ("<para>Intro<def-list><def-term>A</def-term><def-description>"
+                 "<para>First<list><list-item><label>1.</label>" + ANCHOR +
+                 "<para>Second</para></list-item></list></para><para>Third</para>"
+                 "</def-description></def-list>After</para>")
+        page, counts = self.render(paras, floats=FIG)
+        self.assertEqual(counts["paragraphs"], 5)
+        self.assertEqual(counts["anchored"], 1)
+        self.assertIn("1. <p>Middle rest of sentence.</p><figure", page)
+        self.assertIn("</figure><p>Second</p></li></ul><p>Third</p></dd>", page)
+        self.assertEqual(page.count("<figure"), 1)
+
+    def test_script_glyphs_in_body_and_caption(self):
+        # 10.1016/j.ijbiomac.2019.10.128: nine in the body, four in captions.
+        dot = '<sup><glyph name="rad"/></sup>'
+        bonds = "".join(f'<glyph name="{key}"/>' for key in ("sbnd", "dbnd", "tbnd"))
+        paras = ANCHOR + '<para>' + dot * 9 + bonds + '<inf><glyph name="pent"/></inf></para>'
+        page, _ = self.render(paras, floats=FIG.replace("Original caption", dot * 4))
+        self.assertEqual(page.count("<sup>•</sup>"), 13)
+        self.assertIn("–=≡<sub>⬠</sub>", page)
+
+    def test_aligned_equation_preserves_both_sides_and_empty_leading_cell(self):
+        # 10.1016/j.jff.2015.10.022: one direct mark per row, second at the start.
+        body = ('<para><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable>'
+                '<mtr><mtd><maligngroup/><mi>A</mi><mo>=</mo><malignmark/><mi>B</mi></mtd></mtr>'
+                '<mtr><mtd><maligngroup/><malignmark edge="right"/><mtext> C &amp; D </mtext>'
+                '<mo>+</mo><mi>E</mi></mtd></mtr></mtable></math></para>')
+        page, counts = self.render(body)
+        self.assertEqual(counts["math"], 1)
+        self.assertEqual(page.count('<mtd class="eq-after">'), 2)
+        self.assertIn('<mi>A</mi><mo>=</mo></mtd><mtd class="eq-after"><mi>B</mi>', page)
+        self.assertIn('<mtd class="eq-before"></mtd><mtd class="eq-after"><mtext> C &amp; D </mtext>', page)
+        self.assertIn("<mo>+</mo><mi>E</mi>", page)
+
+    def test_inline_alignment_mark_retains_escaped_tail_but_no_event_attributes(self):
+        body = ('<para><math><mn>10<malignmark edge="right" onclick="unsafe()"/>.02</mn>'
+                '<mtext>&lt;sample&gt;</mtext></math></para>')
+        page, _ = self.render(body)
+        self.assertIn("<mn>10.02</mn>", page)
+        self.assertNotIn("unsafe()", page)
+        self.assertIn("&lt;sample&gt;", page)
+
+    def test_invalid_marker_or_glyph_or_list_still_fails(self):
+        for xml, reason in (
+                ('<math><malignmark edge="bad"/></math>', "invalid_alignment_edge"),
+                ("<math><malignmark><mn>9</mn></malignmark></math>", "nonempty_alignment_marker"),
+                ("<math><maligngroup>lost</maligngroup></math>", "nonempty_alignment_marker"),
+                ("<math><mystery/></math>", "unknown_mathml"),
+                ('<glyph name="rad">lost</glyph>', "nonempty_glyph"),
+                ("<def-list><def-term>A</def-term></def-list>", "missing_definition_description"),
+                ("<def-list><def-description>B</def-description></def-list>", "invalid_definition_item")):
+            with self.subTest(reason=reason):
+                err = paper.safe_call(self.render, f"<para>{xml}</para>")
+                self.assertEqual(err["code"], "unsupported_structure")
+                self.assertEqual(err["diagnostic"]["reason"], reason)
+
+    def test_missing_and_duplicate_nodes_cannot_cancel(self):
+        skipped = "<para>Outside<unhandled><para>Hidden</para></unhandled></para>"
+        err = paper.safe_call(self.render, skipped)
+        info = err["diagnostic"]
+        self.assertEqual(err["code"], "unsupported_structure")
+        self.assertEqual((info["check"], info["expected"], info["actual"]), ("paragraphs", 2, 1))
+        self.assertTrue(info["xml_path"].endswith("/para[1]/unhandled[1]/para[1]"))
+        self.assertNotIn("Hidden", str(err))
+        doc = layout.Layout(*layout.parse(record(paras="<para>A</para><para>B</para>", floats="")))
+        para = layout.first(doc.body, "para")
+        doc.paragraph(para)
+        self.assertEqual(paper.safe_call(doc.paragraph, para)["diagnostic"]["reason"], "duplicate_render")
+
+    def test_cli_batch_reports_indexed_node_and_difference_without_content(self):
+        xml = ('<para>Text</para><para id="secret-id">Private<sup><glyph name="notKnown"/></sup></para>')
+        head = "<unknown><para>Not rendered</para></unknown>"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(reading, "browser", return_value="dummy"), \
+                patch.object(reading, "print_pdf") as printer, patch.object(paper.vault, "load") as vault:
+            a, b = Path(tmp) / "a.xml", Path(tmp) / "b.xml"
+            a.write_bytes(record(paras=xml, floats=""))
+            b.write_bytes(record(paras="<para>Body</para>", floats="", head=head))
+            results = paper.cli(paper.parse_args(["convert", str(a), str(b), "--offline"]))["results"]
+            self.assertEqual([r["code"] for r in results], ["unsupported_structure"] * 2)
+            first, second = (r["diagnostic"] for r in results)
+            self.assertEqual((first["node"], first["glyph"]), ("glyph", "notKnown"))
+            self.assertTrue(first["xml_path"].endswith("/section[1]/para[2]/sup[1]/glyph[1]"))
+            self.assertIn(first["xml_path"], results[0]["message"])
+            self.assertEqual((second["check"], second["expected"], second["actual"]), ("paragraphs", 2, 1))
+            self.assertTrue(second["xml_path"].endswith("/head[1]/unknown[1]/para[1]"))
+            for value in ("Private", "secret-id", "Not rendered", tmp):
+                self.assertNotIn(value, str(results))
+            printer.assert_not_called()
+            vault.assert_not_called()
+
+
 class TestReadingCli(unittest.TestCase):
     def test_pdf_passthrough_and_elsevier_xml_conversion(self):
         args = argparse.Namespace(command="download", ids=[DOI, DOI], source="auto", format="auto",

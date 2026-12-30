@@ -17,7 +17,8 @@ class IsolatedTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="pf-doctor-")
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
-        self.cfg = vault.validate({"output": tmp.name, "elsevier": "demo-test-only", "unpaywall": "test@example.org"})
+        self.cfg = vault.validate({"output": tmp.name, "elsevier": "demo-test-only", "unpaywall": "test@example.org",
+                                   "core": "demo-core-52", "semanticscholar": "demo-scholar-85"})
         self.load = self.replace(vault, "load", return_value=self.cfg)
         self.replace(vault, "user_dir", return_value=self.folder / "vault")
         network = self.replace(net, "get", side_effect=AssertionError("unexpected request"))
@@ -49,8 +50,10 @@ class DoctorTests(IsolatedTest):
         self.assertTrue(result["ok"] and result["reading_ready"] and result["tk"] and result["browser"])
         self.assertEqual(result["configured"], vault.status(self.cfg)["configured"])
         self.assertEqual(result["packages"], dict.fromkeys(self.versions, True))
-        for value in (self.cfg["elsevier"], self.cfg["unpaywall"], self.folder.name):
-            self.assertNotIn(value, json.dumps(result))
+        for key in ("elsevier", "unpaywall", "core", "semanticscholar"):
+            self.assertIs(result["configured"][key], True)
+            self.assertNotIn(self.cfg[key], json.dumps(result))
+        self.assertNotIn(self.folder.name, json.dumps(result))
 
     def test_no_optional_components_or_keys_do_not_block_base(self):
         self.exe.unlink()
@@ -186,6 +189,96 @@ class PanelTests(IsolatedTest):
             self.assertFalse(self.panel.busy)
         self.reading.assert_not_called()
         self.load.assert_not_called()
+
+    @patch("paper.Fetch")
+    def test_repository_download_choices_and_version_notes(self, fetch):
+        import settings
+        panel = self.panel
+        panel.show(1)
+        panel.identifier.insert(0, "10.1234/example")
+        labels = {source: title for title, source in settings.OPTIONS.items()}
+        self.assertIn("额度", labels["core"])
+        self.assertIn("仅 XML", labels["europepmc"])
+        for source in ("core", "semanticscholar", "europepmc"):
+            with self.subTest(source=source):
+                panel.select.set(labels[source])
+                fmt = "xml" if source == "europepmc" else "pdf"
+                fetch.return_value.run.return_value = {
+                    "ok": True, "source": source, "format": fmt,
+                    "path": str(self.xml.with_suffix("." + fmt)), "bytes": 7,
+                }
+                panel.start()
+                self.wait_for_task()
+                self.assertEqual(fetch.call_args.kwargs["source"], source)
+                if source == "europepmc":
+                    self.assertEqual(fetch.call_args.kwargs["fmt"], "xml")
+                report = panel.report.get("1.0", "end")
+                self.assertIn(fmt.upper(), report)
+                if fmt == "pdf":
+                    self.assertIn("作者版", labels[source])
+                    self.assertIn("作者版本", report)
+                for key in ("core", "semanticscholar"):
+                    self.assertNotIn(self.cfg[key], report)
+
+    @patch("paper.Fetch")
+    def test_only_core_requires_a_saved_repository_key(self, fetch):
+        import settings
+        panel = self.panel
+        self.load.return_value = dict(self.cfg, core="", semanticscholar="")
+        labels = {source: title for title, source in settings.OPTIONS.items()}
+        panel.identifier.insert(0, "10.1234/example")
+        panel.select.set(labels["core"])
+        panel.start()
+        self.assertFalse(panel.busy)
+        fetch.assert_not_called()
+        self.assertIn("CORE API Key", panel.report.get("1.0", "end"))
+        panel.select.set(labels["semanticscholar"])
+        fetch.return_value.run.return_value = {"ok": False, "message": "no match"}
+        panel.start()
+        self.wait_for_task()
+        self.assertEqual(fetch.call_args.kwargs["source"], "semanticscholar")
+
+    def test_repository_action_never_downloads_article_or_file(self):
+        import settings
+        panel = self.panel
+        panel.show(1)
+        panel.identifier.insert(0, "zenodo:123")
+        panel.select.set(next(label for label, key in settings.OPTIONS.items() if key == "zenodo"))
+        panel.select.event_generate("<<ComboboxSelected>>")
+        self.assertEqual(panel.start_btn["text"], "查询附件")
+        file = {"record": "123", "file_id": "data.csv", "filename": "data.csv", "expected_bytes": 80}
+        with patch("supp_zenodo.discover", return_value=([file], [])) as lookup, patch("paper.Fetch") as fetch:
+            panel.start()
+            self.wait_for_task()
+            lookup.assert_called_once_with("zenodo:123")
+            fetch.assert_not_called()
+        content = panel.report.get("1.0", "end")
+        self.assertIn("未下载附件", content)
+        self.assertIn("data.csv", content)
+        self.assertNotIn(self.cfg["elsevier"], content)
+        self.assertEqual(str(panel.open_download["state"]), "disabled")
+
+    def test_offline_snapshots_and_imports_are_not_labeled_online_successes(self):
+        import settings
+        self.assertIn("pmcmedia", settings.OPTIONS.values())
+        self.panel.finish_inventory({"ok": False, "code": "http_403", "message": "denied",
+                                     "local_snapshot": {"supplements": [{"path": "local.csv"}]}})
+        text = self.panel.report.get("1.0", "end")
+        self.assertIn("http_403", text)
+        self.assertIn("非最新清单", text)
+        self.assertIn("local.csv", text)
+        self.panel.finish_download({"ok": True, "source": "medrxiv", "format": "xml", "bytes": 128,
+                                    "path": str(self.xml), "edition": "preprint", "preprint_version": 2,
+                                    "acquisition": "local_import"})
+        self.assertIn("未联网确认", self.panel.report.get("1.0", "end"))
+
+    def test_distinct_xml_edition_notes(self):
+        panel = self.panel
+        for source, edition, text in (("pmcmanuscript", "author_manuscript", "作者稿"),
+                                      ("biorxiv", "preprint", "预印本 v3"), ("efetch", "unverified", "未经确认")):
+            panel.finish_download({"ok": True, "format": "xml", "source": source, "edition": edition,
+                                   "preprint_version": 3, "path": str(self.xml), "bytes": 7})
+            self.assertIn(text, panel.report.get("1.0", "end"))
 
     def test_download_open_and_diagnostics(self):
         panel = self.panel

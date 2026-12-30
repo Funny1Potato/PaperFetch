@@ -7,11 +7,13 @@
 把论文题名、链接或 DOI 清单交给 Agent，让它优先查找开放全文，也可以通过学校已授权的 Elsevier 和 Wiley 接口下载论文，保存到本机。
 
 - **文献检索**：按题名或关键词查找论文，支持 DOI、PMCID、arXiv 编号和常见论文链接。
-- **全文下载**：v0.3.0 新增 Frontiers、MDPI、APS 和 eLife 开放 PDF。提供 DOI 即可自动匹配，无需新密钥。
-- **独立补充材料**：先从本地 XML 列清单，再按文件续传或导入；可在本机统计表格结构，不重下正文。
+- **全文下载**：通过出版商、CORE 或 Semantic Scholar 找 PDF，从 Europe PMC、PMC 作者稿库或 EFetch 取 XML。作者稿和未核实版别的副本会单独标记。
+- **独立补充材料**：从本地 XML 列清单、取 Europe PMC 资料包、按 PMCID 选择 PMC 单件，或按 DOI 查 Zenodo 和 BioStudies。支持按文件续传、导入和本机表格结构统计。
 - **XML 转 PDF**：如果 Elsevier 只提供结构化全文 XML，可获取原图并生成阅读版 PDF，插图放在对应段落旁边。
 - **批量处理**：导入 TXT 或 CSV 清单，按篇续传，复用已有文件，按书目信息命名。
 - **密钥保护**：凭据在本机加密保存，不必发给 Agent。
+
+**v0.4.0** 暂停 bioRxiv、medRxiv 和 Figshare 在线访问。仍可离线导入预印本 JATS，或按已有 Figshare 清单核对和导入附件。
 
 ## 🚀 快速安装
 
@@ -77,13 +79,17 @@ python -m pip install -r requirements-reading.txt
 
 在「密钥与目录」中自行填写需要的项目，点击「保存设置」。同一 Windows 用户的不同项目可以共用配置。
 
+升级后请用新版设置窗口保存。旧窗口不识别 CORE 和 Semantic Scholar 密钥，再次保存可能清除这两项。
+
 | 数据来源 | 需要填写 | 申请入口 |
 | --- | --- | --- |
 | Elsevier | API Key；仅在机构提供时填写 Insttoken | [申请密钥](https://dev.elsevier.com/apikey/manage) |
 | Wiley | TDM Token | [申请令牌](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) |
 | OpenAlex | API Key | [申请密钥](https://openalex.org/settings/api) |
 | Unpaywall | 联系邮箱 | [API 说明](https://unpaywall.org/products/api) |
-| PMC、arXiv、PLOS、Frontiers、MDPI、APS、eLife | 无需配置 | [渠道说明](PaperFetch%20使用说明.md#新增全文渠道) |
+| CORE | API Key（按额度使用） | [申请密钥](https://core.ac.uk/services/api) |
+| Semantic Scholar | 可选；自动查询需配置 | [申请密钥](https://www.semanticscholar.org/product/api) |
+| PMC、Europe PMC、arXiv、PLOS、Frontiers、MDPI、APS、eLife | 无需配置 | [渠道说明](PaperFetch%20使用说明.md#新增全文渠道) |
 
 Elsevier 和 Wiley 还需要相应的机构授权及网络条件。校园网能打开论文，不代表 API 一定能取得全文。OpenAlex 部分请求会消耗账户额度。
 
@@ -100,6 +106,10 @@ Elsevier 和 Wiley 还需要相应的机构授权及网络条件。校园网能�
 **批量下载**
 
 > 按我提供的 DOI 清单批量下载论文，保存到当前项目的「文献下载」文件夹。按清单中的年份、第一作者和题名命名，最后列出未下载成功的论文和原因。
+
+**查找关联数据**
+
+> 用论文 DOI 查 Zenodo 和 BioStudies。先列出能确认关联的记录、文件名、大小和编号，不下载文件。
 
 **配合 Zotero 使用**
 

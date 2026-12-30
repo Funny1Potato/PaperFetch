@@ -85,6 +85,114 @@ class TestDiscovery(unittest.TestCase):
                 self.assertEqual(error.exception.code, "invalid_id")
         self.metadata.assert_not_called()
 
+    def test_crossref_resolves_only_the_exact_doi(self):
+        for query, doi, path in (
+            ("10.1234/Example", "10.1234/example", "10.1234/Example"),
+            ("DOI: 10.1234/V1.", "10.1234/v1.", "10.1234/V1."),
+            ("https://doi.org/10.1234%2FA%23B%3FC+D/E?ref=ignored#x",
+             "10.1234/a#b?c+d/e", "10.1234/A%23B%3FC%2BD%2FE"),
+            ("http://dx.doi.org/10.1234/A%252FB", "10.1234/A%2FB", "10.1234/A%252FB"),
+            ("10.48550/arXiv.9912.9999", "10.48550/arxiv.9912.9999", "10.48550/arXiv.9912.9999"),
+        ):
+            with self.subTest(query=query):
+                self.metadata.reset_mock()
+                self.metadata.return_value = {"status": "ok", "message-type": "work", "message": {
+                    "DOI": doi, "title": ["Registered title"], "published": {"date-parts": [[2024]]}}}
+                result = search(query, 20)
+                self.metadata.assert_called_once_with("https://api.crossref.org/works/" + path)
+                self.assertEqual(result, {"ok": True, "source": "crossref", "warnings": [], "results": [{
+                    "doi": doi, "title": "Registered title", "year": 2024, "type": None,
+                    "publisher": None, "journal": None}]})
+
+    def test_crossref_ambiguous_or_unsafe_identifiers_do_not_become_queries(self):
+        for query in ("10.1234/demo.", "https://doi.org/10.1234/example)", "doi:10.1234/x/../other",
+                      "10.1234/./x", "10.1234/a//b", "https://doi.org/10.1234/%2e%2e/x",
+                      "https://doi.org/10.1234/a%5cb", "https://doi.org.evil.example/10.1234/x",
+                      "https://user@doi.org/10.1234/x", "10.1234/title with spaces"):
+            with self.subTest(query=query), self.assertRaises(net.Failure) as error:
+                search(query)
+            self.assertEqual(error.exception.code, "invalid_id")
+        self.metadata.assert_not_called()
+
+    def test_crossref_bad_exact_record_and_http_failure_never_fall_back(self):
+        for response, code in (
+            ({"message": {"DOI": "10.1234/demo2"}}, "wrong_article"),
+            ({"message": {"title": ["Demo"]}}, "invalid_response"),
+            ({"message": {"DOI": ["10.1234/demo"]}}, "invalid_response"),
+            ({"status": "error", "message": {"DOI": "10.1234/demo"}}, "invalid_response"),
+            ({"message": {"items": [{"DOI": "10.1234/demo"}]}}, "invalid_response"),
+            (net.Failure("http_404", "not found"), "http_404"),
+            (net.Failure("http_429", "stop"), "http_429"),
+        ):
+            self.metadata.reset_mock()
+            self.metadata.side_effect = [response]
+            with self.subTest(code=code), self.assertRaises(net.Failure) as error:
+                search("10.1234/demo")
+            self.assertEqual(error.exception.code, code)
+            self.metadata.assert_called_once_with("https://api.crossref.org/works/10.1234/demo")
+
+    def test_titles_recover_late_exact_match_and_disambiguate_versions(self):
+        query = "Measuring long-term changes in coastal waters"
+        formatted = "MEASURING long–term changes in <i>coastal</i> waters."
+
+        def item(title, doi, kind="journal-article"):
+            return {"title": [title], "DOI": "10.1234/" + doi, "type": kind, "published": {"date-parts": [[2024]]}}
+
+        items = [item("Comment on: " + query, "comment"), item(query, "peer", "peer-review"),
+                 item("Author correction: " + query, "correction"), item(query, "draft", "posted-content"),
+                 item(query + " of the Arctic", "arctic"), item(query + " in summer", "summer"),
+                 item(formatted, "original"), item(query, "ORIGINAL")]
+        self.metadata.return_value = {"status": "ok", "message": {"items": items}}
+        result = search(query, 5)
+        self.metadata.assert_called_once()
+        url = urlsplit(self.metadata.call_args.args[0])
+        params = parse_qs(url.query)
+        self.assertEqual((url.hostname, url.path), ("api.crossref.org", "/works"))
+        self.assertEqual(params["query.title"], [query])
+        self.assertGreaterEqual(int(params["rows"][0]), len(items))
+        self.assertLessEqual(int(params["rows"][0]), 50)
+        self.assertEqual(len(result["results"]), 5)
+        self.assertEqual(result["results"][0]["title"], formatted)
+        self.assertEqual([hit["doi"] for hit in result["results"][:4]],
+                         ["10.1234/original", "10.1234/draft", "10.1234/summer", "10.1234/arctic"])
+        self.assertEqual([w["code"] for w in result["warnings"]], ["ambiguous_title"])
+        self.assertEqual(result["warnings"][0]["index"], 1)
+        self.assertEqual(search(query, 1)["warnings"], result["warnings"])
+
+    def test_incomplete_warning_follows_ranked_result_without_duplicate_warning(self):
+        query = "A map of the northern sky"
+        self.metadata.return_value = {"message": {"items": [
+            {"DOI": "10.1234/unrelated", "title": ["Other"]},
+            {"DOI": "10.1234/sky", "title": [query]},
+            {"DOI": "10.1234/SKY", "title": [query]},
+        ]}}
+        result = search(query, 1)
+        self.assertEqual([hit["doi"] for hit in result["results"]], ["10.1234/sky"])
+        self.assertEqual([(w["index"], w["code"]) for w in result["warnings"]], [(1, "incomplete_record")])
+
+    def test_title_candidates_and_output_are_bounded(self):
+        query = "Water quality in coastal environments"
+        items = [{"DOI": f"10.1234/{i}", "title": [f"{query} {i}"]} for i in range(60)]
+        items.append({"DOI": "10.1234/beyond", "title": [query]})
+        self.metadata.return_value = {"message": {"items": items}}
+        result = search(query, 20)
+        params = parse_qs(urlsplit(self.metadata.call_args.args[0]).query)
+        self.assertLessEqual(int(params["rows"][0]), 50)
+        self.assertEqual([hit["doi"] for hit in result["results"]], [f"10.1234/{i}" for i in range(20)])
+        self.assertEqual([w["index"] for w in result["warnings"]], list(range(1, 21)))
+
+    def test_keywords_and_europepmc_keep_their_original_query(self):
+        self.metadata.return_value = {"message": {"items": []}, "resultList": {"result": []}}
+        for query in ("coastal water quality", "海洋与气候变化"):
+            search(query, 3)
+            params = parse_qs(urlsplit(self.metadata.call_args.args[0]).query)
+            self.assertEqual(params["query.bibliographic"], [query])
+            self.assertEqual(params["rows"], ["3"])
+        search("10.1234/demo", 3, "europepmc")
+        url = urlsplit(self.metadata.call_args.args[0])
+        self.assertEqual(url.hostname, "www.ebi.ac.uk")
+        self.assertEqual(parse_qs(url.query)["query"], ["10.1234/demo"])
+
     def test_crossref_missing_dates_and_malformed_rows(self):
         dates = [None, {}, {"date-parts": []}, {"date-parts": [[]]}, {"date-parts": [None]}]
         data = [{"DOI": "10.1234/demo", "title": ["Undated"], "published": date} for date in dates]

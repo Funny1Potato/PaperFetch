@@ -21,11 +21,20 @@ FIELDS = {
     "wiley": ("Wiley TDM Token", "https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining"),
     "unpaywall": ("Unpaywall 邮箱", "https://unpaywall.org/products/api"),
     "openalex": ("OpenAlex API Key", "https://openalex.org/settings/api"),
+    "core": ("CORE API Key", "https://core.ac.uk/services/api"),
+    "semanticscholar": ("Semantic Scholar Key（可选）", "https://www.semanticscholar.org/product/api"),
 }
 OPTIONS = {"自动选择 · 优先开放 PDF": "auto", "仅开放获取": "oa", "Elsevier · PDF / XML": "elsevier",
            "Wiley · TDM PDF": "wiley", "PubMed Central": "pmc", "OpenAlex · 计量": "openalex",
+           "CORE · 按额度 · 可能为作者版": "core", "Semantic Scholar · 可能为作者版": "semanticscholar",
+           "Europe PMC · 仅 XML": "europepmc",
+           "PMC 作者稿 · 仅 XML": "pmcmanuscript", "PMC EFetch · 仅 XML": "efetch",
+           "bioRxiv 预印本 · 仅 XML": "biorxiv", "medRxiv 预印本 · 仅 XML": "medrxiv",
+           "PMC 开放附件 · 仅查候选": "pmcmedia",
+           "Zenodo · 仅查附件": "zenodo", "Figshare · 仅查附件": "figshare", "BioStudies · 仅查附件": "biostudies",
            "Unpaywall · 开放仓储": "unpaywall", "arXiv": "arxiv", "PLOS": "plos",
            "Frontiers": "frontiers", "MDPI": "mdpi", "APS · 开放 PDF": "aps", "eLife · 开放 PDF": "elife"}
+OPTIONS = {label: source for label, source in OPTIONS.items() if source in paper.SOURCES}
 
 
 def merge_changes(current, edits, removals, output):
@@ -61,7 +70,7 @@ class Panel:
         top = tk.Frame(root, bg=CARD)
         top.pack(fill="x")
         icon = tk.Canvas(top, width=p(38), height=p(38), bg=ACCENT, highlightthickness=0)
-        icon.pack(side="left", padx=(p(26), p(12)), pady=p(17))
+        icon.pack(side="left", padx=(p(26), p(12)), pady=p(12))
         icon.create_rectangle(p(10), p(7), p(27), p(29), width=p(2), outline=CARD)
         for y, end in ((13, 23), (18, 23), (23, 19)):
             icon.create_line(p(14), p(y), p(end), p(y), width=p(2), fill=CARD)
@@ -121,12 +130,12 @@ class Panel:
             page.pack_forget()
             self.tabs[i].configure(fg=ACCENT if i == idx else SUB)
             self.lines[i].configure(bg=ACCENT if i == idx else CARD)
-        self.pages[idx].pack(fill="both", expand=True, padx=self.p(24), pady=self.p(16))
+        self.pages[idx].pack(fill="both", expand=True, padx=self.p(24), pady=self.p(12))
 
     def card(self, parent, heading, note):
         p = self.p
-        card = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE, padx=p(16), pady=p(10))
-        card.pack(fill="x", pady=(0, p(10)))
+        card = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE, padx=p(16), pady=p(6))
+        card.pack(fill="x", pady=(0, p(7)))
         head = tk.Frame(card, bg=CARD)
         head.pack(fill="x", pady=(0, p(5)))
         self.label(head, heading, 15, True).pack(side="left")
@@ -137,9 +146,9 @@ class Panel:
         p = self.p
         title, url = FIELDS[key]
         row = tk.Frame(parent, bg=CARD)
-        row.pack(fill="x", pady=p(4))
+        row.pack(fill="x", pady=p(2))
         row.grid_columnconfigure(1, weight=1)
-        row.grid_columnconfigure(0, minsize=p(155))
+        row.grid_columnconfigure(0, minsize=p(216))
         row.grid_columnconfigure(4, minsize=p(66))
         self.label(row, title, 13, True).grid(row=0, column=0, sticky="w")
         field = self.entry(row, show="●", exportselection=False)
@@ -159,9 +168,9 @@ class Panel:
         org = self.card(page, "机构全文", "需学校订阅及 API 权限；Insttoken 仅在机构另行提供时填写。")
         for key in ("elsevier", "insttoken", "wiley"):
             self.field(org, key)
-        public = self.card(page, "开放获取", "PMC、Frontiers、MDPI 等免密钥。填写 OpenAlex 后会使用账户额度。")
-        self.field(public, "unpaywall")
-        self.field(public, "openalex")
+        public = self.card(page, "开放获取", "PMC、Frontiers、MDPI 等免密钥。OpenAlex、CORE 仅在配置密钥后调用，消耗账户额度。")
+        for key in ("unpaywall", "openalex", "core", "semanticscholar"):
+            self.field(public, key)
         folder = self.card(page, "下载目录", "只保存到本机，不自动上传全文。")
         self.button(folder, "选择目录", self.browse).pack(side="right", padx=(p(10), 0))
         self.entry(folder, textvariable=self.folder, state="readonly", readonlybackground="#F9FBFC").pack(side="left", fill="x", expand=True)
@@ -205,15 +214,16 @@ class Panel:
     def test_page(self, page):
         p = self.p
         card = self.card(page, "测试文献", "只使用已保存的设置。选定出版商可单独验证机构授权。")
-        self.label(card, "DOI、支持的文章链接、PMCID 或 arXiv 编号", 13, color=SUB).pack(anchor="w", pady=(p(6), p(4)))
+        self.label(card, "DOI、文章链接、PMCID、arXiv 或仓储编号（如 zenodo:15274182）", 13, color=SUB).pack(anchor="w", pady=(p(6), p(4)))
         self.identifier = self.entry(card)
         self.identifier.pack(fill="x", pady=(0, p(10)))
         row = tk.Frame(card, bg=CARD)
         row.pack(fill="x")
-        self.select = ttk.Combobox(row, state="readonly", values=list(OPTIONS), font=self.font(14), width=26)
+        self.select = ttk.Combobox(row, state="readonly", values=list(OPTIONS), font=self.font(14), width=31)
         self.select.current(0)
         self.select.pack(side="left", ipady=p(4))
         self.start_btn = self.button(row, "开始下载", self.start, "primary")
+        self.select.bind("<<ComboboxSelected>>", lambda _: self.update_action())
         self.start_btn.pack(side="right")
         self.button(row, "清空编号", lambda: self.identifier.delete(0, "end"), "link").pack(side="right", padx=p(14))
         self.report = self.report_box(page, "下载结果", "只显示来源、保存位置和诊断，不显示凭据。")
@@ -222,14 +232,14 @@ class Panel:
         foot.pack(side="bottom", fill="x")
         self.open_download = self.result_button(foot, lambda: self.open_file(self.download_path))
         self.button(foot, "打开下载目录", self.open_folder).pack(side="right", padx=p(8))
-        self.label(foot, "试下载会重新请求原文，成功后更新同名副本。", 12, color=SUB).pack(side="left")
+        self.label(foot, "试下载更新原文副本；查附件仅保存清单。", 12, color=SUB).pack(side="left")
 
     def reading_page(self, page):
         p = self.p
         self.xml_file = tk.StringVar()
         self.output_dir = tk.StringVar()
         self.offline = tk.BooleanVar(value=True)
-        card = self.card(page, "Elsevier 全文 XML", "一次选择一个本地文件，不支持 PMC JATS。")
+        card = self.card(page, "Elsevier 全文 XML", "一次选择一个本地文件，不支持 PMC 或 Europe PMC 的 JATS。")
         inputs = tk.Frame(card, bg=CARD)
         inputs.pack(fill="x", pady=p(5))
         inputs.grid_columnconfigure(1, weight=1)
@@ -325,6 +335,7 @@ class Panel:
         # Only the Tk thread reads widgets or updates them. One job owns the queue.
         self.busy = True
         label = button["text"]
+        self.select.configure(state="disabled")
         button.configure(text=progress)
         controls = (self.start_btn, self.convert_btn, self.check_btn, *self.reading_controls)
         for control in controls:
@@ -337,6 +348,7 @@ class Panel:
                 self.root.after(120, finish)
                 return
             self.busy = False
+            self.select.configure(state="readonly")
             button.configure(text=label)
             for control in controls:
                 control.configure(state="normal")
@@ -403,6 +415,29 @@ class Panel:
                  f"{counts.get('tables', 0)} 个表格", self.reading_path, result.get("rights", "请按原文许可使用。")]
         self.display("\n".join(lines), ACCENT, self.conversion)
 
+    def update_action(self):
+        lookup = OPTIONS[self.select.get()] in paper.supplements.REPOSITORIES
+        self.start_btn.configure(text="查询附件" if lookup else "开始下载")
+
+    def finish_inventory(self, output):
+        result = (output.get("results") or [output])[0]
+        if not result["ok"]:
+            text = result.get("code", "") + "  " + result.get("message", "清单校验失败。")
+            if snapshot := result.get("local_snapshot"):
+                text += f"\n本地复核通过：{len(snapshot['supplements'])} 项（非最新清单）"
+                for item in snapshot["supplements"]:
+                    text += "\n" + item["path"]
+            self.display(text, RED)
+            return
+        items = result["supplements"]
+        lines = [f"{result['source']} · {len(items)} 项候选 · 仅保存清单，未下载附件。", result["inventory"]]
+        if result.get("warnings"):
+            lines.append("清单可能不完整：" + ", ".join(result["warnings"]))
+        for item in items:
+            note = "" if item["supported"] else "（格式或大小超限）"
+            lines.append(f"{item['ref']}  {item['filename']}{note}")
+        self.display("\n".join(lines), ACCENT)
+
     def start(self):
         if self.busy:
             return
@@ -412,8 +447,18 @@ class Panel:
             self.display("你有尚未保存的修改，请先返回「密钥与目录」保存设置。", RED)
             return
         source, text = OPTIONS[self.select.get()], self.identifier.get()
+        if source in paper.supplements.REPOSITORIES:
+            opts = paper.parse_args(["download", "--source", source, "--discover-supplements", "--", text])
+            self.display("正在查询公开仓储，只核对关联并保存清单，不下载文件。")
+            self.run_task(self.start_btn, "查询中…", self.finish_inventory, paper.cli, opts)
+            return
         try:
-            job = paper.Fetch(text, vault.load(), source=source, refresh=True)
+            cfg = vault.load()
+            if source == "core" and not cfg.get("core"):
+                self.display("请先在「密钥与目录」填写并保存 CORE API Key。CORE 按账户额度使用。", RED)
+                return
+            fmt = "xml" if source in paper.XML_ONLY else "auto"
+            job = paper.Fetch(text, cfg, source=source, fmt=fmt, refresh=True)
         except (paper.Failure, vault.SettingsError) as exc:
             self.display(str(exc), RED)
             return
@@ -424,8 +469,23 @@ class Panel:
         if result["ok"]:
             self.download_path = result["path"]
             self.open_download.configure(state="normal")
-            lines = ["已下载  ·  {}   /   {}   /   {:.2f} MB".format(result["source"], result["format"].upper(), result["bytes"] / 1048576),
+            label = "本地导入" if result.get("acquisition") == "local_import" else "已下载"
+            lines = [f"{label}  ·  {result['source']}   /   {result['format'].upper()}   /   {result['bytes'] / 1048576:.2f} MB",
                      result["path"], result.get("rights", "请按原文许可使用。")]
+            if result["source"] in ("core", "semanticscholar"):
+                lines.append("此 PDF 可能是作者版本，请核对是否为所需版本。")
+            if result.get("edition") == "preprint":
+                lines.append(f"预印本 v{result['preprint_version']}，不是正式期刊版。")
+                if result.get("acquisition") == "local_import":
+                    lines.append("本机导入的 XML，未联网确认最新版本。")
+                if result.get("published_doi"):
+                    lines.append("另有发表版 DOI：" + result["published_doi"])
+            elif result.get("edition") == "author_manuscript":
+                lines.append("PMC 作者稿，非原刊排版。TDM 许可不等于开放再分发。")
+            elif result["source"] == "efetch":
+                lines.append("EFetch 返回的 XML 版本未经确认，请核对。")
+            if result.get("license") and result["source"] in paper.XML_ONLY:
+                lines.append("许可：" + result["license"])
         else:
             lines = [result.get("message", "未取得全文。请检查下方各来源的响应。")]
         for row in result.get("attempts", []):

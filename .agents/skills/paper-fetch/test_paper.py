@@ -34,23 +34,46 @@ class TestFetch(unittest.TestCase):
 
     def test_encrypted_roundtrip_no_plaintext(self):
         self.assertFalse(any(vault.status(vault.load())["configured"].values()))
-        vault.save(self.cfg)
-        self.assertEqual(self.cfg, vault.load())
+        cfg = dict(self.cfg, unpaywall="reader@example.org", openalex="demo-metered",
+                   core="demo-core-52", semanticscholar="demo-scholar-85")
+        vault.save(cfg)
+        self.assertEqual(cfg, vault.load())
         data = (vault.user_dir() / "settings.dpapi").read_bytes()
         status = json.dumps(vault.status(vault.load()))
-        for key in ("elsevier", "wiley", "insttoken"):
-            self.assertNotIn(self.cfg[key].encode(), data)
-            self.assertNotIn(self.cfg[key], status)
+        for key in vault.FIELDS:
+            self.assertNotIn(cfg[key].encode(), data)
+            self.assertNotIn(cfg[key], status)
         updated = settings.merge_changes(vault.load(), {"wiley": "", "elsevier": "new-value"}, ["insttoken"], self.cfg["output"])
         self.assertEqual(updated["wiley"], self.cfg["wiley"])
         self.assertEqual(updated["insttoken"], "")
         vault.save(updated)
         self.assertEqual(vault.load()["elsevier"], "new-value")
 
+    def test_legacy_vault_add_and_remove_repository_keys(self):
+        old = {k: self.cfg[k] for k in ("elsevier", "insttoken", "wiley", "output")}
+        old.update(unpaywall="reader@example.org", openalex="demo-metered")
+        path = vault.user_dir() / "settings.dpapi"
+        path.parent.mkdir()
+        # Encode the old schema directly: save() would already add both new fields.
+        original = vault._protect(json.dumps(old).encode("utf-8"))
+        path.write_bytes(original)
+        loaded = vault.load()
+        self.assertEqual(loaded, dict(old, core="", semanticscholar=""))
+        self.assertEqual(path.read_bytes(), original)
+        edits = {"core": "demo-core", "semanticscholar": "demo-scholar"}
+        vault.save(settings.merge_changes(loaded, edits, [], old["output"]))
+        self.assertEqual(vault.load(), {**old, **edits})
+        vault.save(settings.merge_changes(vault.load(), {"core": " "}, ["semanticscholar"], old["output"]))
+        self.assertEqual(vault.load(), dict(old, core="demo-core", semanticscholar=""))
+
     def test_invalid_settings(self):
         for row in [{"unpaywall": "not-an-email"}, {"elsevier": "a\nb"}, {"insttoken": "x"}, {"output": "relative"}]:
             with self.assertRaises(vault.SettingsError):
                 vault.validate(row)
+        for key in ("core", "semanticscholar"):
+            with self.assertRaises(vault.SettingsError) as err:
+                vault.validate({key: "demo-invalid\nvalue"})
+            self.assertNotIn("demo-invalid", str(err.exception))
 
     def test_identifiers(self):
         self.assertEqual(paper.normalize("https://doi.org/10.1002%2Fexample.article?x=y"), WILEY)
@@ -223,17 +246,28 @@ class TestFetch(unittest.TestCase):
 
     def test_panel_constructs_without_showing_keys(self):
         import tkinter as tk
-        vault.save(self.cfg)
+        vault.save(dict(self.cfg, core="demo-core", semanticscholar="demo-scholar"))
         root = tk.Tk()
         root.withdraw()
         try:
+            root.winfo_screenwidth = lambda: 1366
+            root.winfo_screenheight = lambda: 768
+            root.winfo_fpixels = lambda unit: 144
             panel = settings.Panel(root)
             self.assertFalse(panel.dirty())
-            self.assertEqual(len(panel.fields), 5)
-            self.assertEqual(panel.chips["wiley"]["text"], "已保存")
+            self.assertEqual(set(panel.fields), set(vault.FIELDS))
+            for key in ("wiley", "core", "semanticscholar"):
+                self.assertEqual(panel.chips[key]["text"], "已保存")
             self.assertTrue(all(field["show"] for field in panel.fields.values()))
             self.assertTrue(all(not field.get() for field in panel.fields.values()))
-            self.assertLessEqual(root.winfo_reqheight(), root.minsize()[1])
+            width, height = root.minsize()
+            self.assertLessEqual(width, 1366 - 60)
+            self.assertLessEqual(height, 768 - 100)
+            for i in range(len(panel.pages)):
+                panel.show(i)
+                root.update_idletasks()
+                self.assertLessEqual(root.winfo_reqwidth(), width)
+                self.assertLessEqual(root.winfo_reqheight(), height)
         finally:
             root.destroy()
 

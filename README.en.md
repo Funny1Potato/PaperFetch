@@ -7,11 +7,13 @@
 Give your agent a title, a paper link or a list of DOIs. PaperFetch looks for open copies first and can use your institution’s authorized Elsevier and Wiley APIs to save full text locally.
 
 - **Search** by title or keyword, or supply a DOI, PMCID, arXiv ID or supported article link.
-- **Download** open PDFs from Frontiers, MDPI, APS and eLife in v0.3.0. The DOI selects the source automatically. No new keys required.
-- **Handle supplements**: list from local XML, resume or import files separately, and optionally summarize table structure offline.
+- **Download** PDFs from publishers, CORE or Semantic Scholar, and XML from Europe PMC, the PMC manuscript dataset or EFetch. Author manuscripts and copies of unverified editions are labeled separately.
+- **Handle supplements**: list from local XML, retrieve Europe PMC bundles, select individual PMC files or find linked Zenodo and BioStudies records. Resume or import files separately and optionally summarize table structure offline.
 - **Create reading PDFs** from structured Elsevier full-text XML, placing original figures near the paragraphs that discuss them.
 - **Process lists** from TXT or CSV, resume by paper, reuse cached files and name copies from citation metadata.
 - **Keep credentials local.** Keys are encrypted on your computer. You do not need to paste them into chat.
+
+**v0.4.0** pauses online access to bioRxiv, medRxiv and Figshare. Offline preprint JATS imports and checks or imports against existing Figshare inventories remain available.
 
 ## 🚀 Quick start
 
@@ -78,13 +80,17 @@ Start a new agent session and ask:
 
 Under **密钥与目录** (Keys and folder), fill in only what you need and click **保存设置** (Save). Projects under the same Windows account share these settings.
 
+After upgrading, use the new settings panel. Saving from an older panel can remove CORE and Semantic Scholar keys because it does not recognize those fields.
+
 | Source | What to enter | Where to get it |
 | --- | --- | --- |
 | Elsevier | API key; Insttoken only if provided by your institution | [Get a key](https://dev.elsevier.com/apikey/manage) |
 | Wiley | TDM token | [Get a token](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining) |
 | OpenAlex | API key | [Get a key](https://openalex.org/settings/api) |
 | Unpaywall | Contact email | [API information](https://unpaywall.org/products/api) |
-| PMC, arXiv, PLOS, Frontiers, MDPI, APS, eLife | None | [Sources](GUIDE.en.md#additional-full-text-sources) |
+| CORE | API key (metered) | [Get a key](https://core.ac.uk/services/api) |
+| Semantic Scholar | Optional; required for automatic lookup | [Get a key](https://www.semanticscholar.org/product/api) |
+| PMC, Europe PMC, arXiv, PLOS, Frontiers, MDPI, APS, eLife | None | [Sources](GUIDE.en.md#additional-full-text-sources) |
 
 Elsevier and Wiley require the relevant institutional permissions and network access. Campus browser access alone does not guarantee API access. Some OpenAlex requests use account credits.
 
@@ -101,6 +107,10 @@ Elsevier and Wiley require the relevant institutional permissions and network ac
 **Work through a list**
 
 > Download the papers in my DOI list to a papers folder in this project. Use the year, first author and title from the list to name copies. Report anything you could not retrieve and why.
+
+**Discover linked data**
+
+> Look up this DOI in Zenodo and BioStudies. List verified relationships, filenames, sizes and file references before downloading anything.
 
 **Use with Zotero**
 

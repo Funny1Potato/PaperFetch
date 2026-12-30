@@ -136,6 +136,8 @@ class Receipt:
             data = read_file(target)
             if len(data) != prior.get("bytes") or sha(data) != digest:
                 raise Failure("cache_mismatch", "已有附件与回执不符。")
+            if out.get("md5") and pmc.checksum(data) != out["md5"]:
+                raise Failure("cache_mismatch", "已有附件与仓储校验值不符。")
             fmt = validate(data, out["filename"], out["mime"], out["expected_bytes"])
         except (OSError, Failure):
             out.update(status="cache_invalid", code="cache_mismatch")
@@ -163,8 +165,9 @@ class Receipt:
         item = self.item
         item.update(bytes=len(data), sha256=sha(data), validation="failed")
         fmt = validate(data, item["filename"], item["mime"], item["expected_bytes"])
-        if md5 and pmc.checksum(data) != md5:
-            raise Failure("checksum_mismatch", "附件与 PMC 官方校验值不一致。")
+        digest = md5 or item.get("md5")
+        if digest and pmc.checksum(data) != digest:
+            raise Failure("checksum_mismatch", "附件与来源提供的校验值不一致。")
         item.update(format=fmt, validation="passed")
         for slot in range(20):
             target = self.path.parent / _name(item, self.key, item["sha256"], slot)
